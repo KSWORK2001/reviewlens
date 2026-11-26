@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { App } from "octokit";
 import { reviewPullRequest } from "./review.js";
-import { buildComment, renderCommit, renderOverview } from "./render.js";
+import { buildReview, MERMAID, renderCommit, renderOverview } from "./render.js";
 
 for (const key of ["APP_ID", "PRIVATE_KEY_PATH", "WEBHOOK_SECRET", "ANTHROPIC_API_KEY"]) {
   if (!process.env[key]) throw new Error(`Missing ${key}. Copy .env.example to .env and fill it in.`);
@@ -44,9 +44,18 @@ async function handleReview(octokit, payload) {
     // The random ID is what keeps a private repo's dashboard private; only people who can see the PR get the link.
     const id = randomUUID();
     await writeFile(`${DATA_DIR}/${id}.json`, JSON.stringify(review));
-    let body = buildComment(review, `${PUBLIC_URL}/r/${id}`);
-    if (body.length > MAX_COMMENT) body = `${body.slice(0, MAX_COMMENT - 200)}\n\n…cut short. See the full review: ${PUBLIC_URL}/r/${id}`;
-    await octokit.rest.pulls.createReview({ owner, repo, pull_number, commit_id: review.headSha, event: "COMMENT", body });
+    const url = `${PUBLIC_URL}/r/${id}`;
+    const post = (inline) => {
+      let { body, comments } = buildReview(review, url, { inline });
+      if (body.length > MAX_COMMENT) body = `${body.slice(0, MAX_COMMENT - 200)}\n\n…cut short. See the full review: ${url}`;
+      return octokit.rest.pulls.createReview({ owner, repo, pull_number, commit_id: review.headSha, event: "COMMENT", body, comments });
+    };
+    await post(true).catch((err) => {
+      // GitHub rejects the whole review if any line comment doesn't map onto the diff; retry with everything in one comment.
+      if (err.status !== 422) throw err;
+      console.warn("line comments rejected, posting a single comment instead", err.message);
+      return post(false);
+    });
   } catch (err) {
     console.error("review failed", err);
     await octokit.rest.issues.createComment({
@@ -61,8 +70,8 @@ async function handleReview(octokit, payload) {
 function send(res, status, body, type = "text/plain; charset=utf-8") {
   res.writeHead(status, {
     "content-type": type,
-    // No scripts ever, and don't leak the secret dashboard URL to sites we link to.
-    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
+    // No scripts except the hash-pinned diagram renderer, and don't leak the secret dashboard URL to sites we link to.
+    "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src ${new URL(MERMAID).origin}`,
     "referrer-policy": "no-referrer",
     "x-robots-tag": "noindex",
   });
