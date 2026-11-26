@@ -5,6 +5,7 @@ const SEVERITY = { high: "🔴 High", medium: "🟠 Medium", low: "🟡 Low" };
 const dot = (score) => (score >= 8 ? "🟢" : score >= 5 ? "🟡" : "🔴");
 const short = (sha) => sha.slice(0, 7);
 const firstLine = (s) => s.split("\n")[0];
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const fmt = (n) => (n == null ? "–" : n.toFixed(1));
 const cell = (s) => String(s).replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ");
 const esc = (s) =>
@@ -22,7 +23,7 @@ export function buildComment(r, dashboardUrl) {
     "",
     "| Area | Score | Why |",
     "| :-- | :-: | :-- |",
-    ...r.scores.map((s) => `| ${CATEGORIES[s.category] ?? s.category} | ${dot(s.score)} ${s.score}/10 | ${cell(s.reason)} |`),
+    ...r.scores.map((s) => `| ${CATEGORIES[s.category] ?? s.category} | ${dot(s.score)}\u00a0${s.score}/10 | ${cell(s.reason)} |`),
     "",
     `### ⚠️ Things to look at (${r.findings.length})`,
     "",
@@ -86,7 +87,7 @@ h1{font-size:24px;margin:4px 0}h2{font-size:18px;margin:32px 0 12px}.muted{color
 .bar{display:grid;grid-template-columns:150px 1fr 48px;gap:10px;align-items:center;margin:6px 0;font-size:14px}
 .track{height:8px;border-radius:4px;background:var(--line);overflow:hidden}.fill{height:100%}.reason{grid-column:2/4;margin:-4px 0 6px;font-size:13px}
 .g{background:#1a7f37}.y{background:#bf8700}.r{background:#cf222e}
-table{border-collapse:collapse;width:100%}.list td{padding:10px 8px;border-top:1px solid var(--line);vertical-align:top}.list tr:hover{background:var(--card)}
+table{border-collapse:collapse;width:100%}.list td{padding:10px 8px;border-top:1px solid var(--line);vertical-align:top;white-space:nowrap}.list td.grow{white-space:normal;width:100%}.list tr:hover{background:var(--card)}
 .add-n{color:#1a7f37}.del-n{color:#cf222e}code,.diff{font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
 details.file{border:1px solid var(--line);border-radius:8px;margin:12px 0;overflow:hidden}details.file>summary{padding:8px 12px;background:var(--card);cursor:pointer;font-weight:600}
 .diff td{padding:0 8px;white-space:pre-wrap;word-break:break-all}.diff .ln{width:1%;min-width:44px;text-align:right;color:var(--muted);user-select:none}
@@ -115,8 +116,8 @@ export function renderOverview(r, base) {
   const commits = r.commits
     .map(
       (c) => `<tr><td><a href="${base}/c/${c.sha}"><code>${short(c.sha)}</code></a></td>
-<td><a href="${base}/c/${c.sha}"><b>${esc(firstLine(c.message))}</b></a><div class="muted">${esc(c.summary)}</div></td>
-<td class="muted">${esc(c.author)}</td><td>${c.files.length} files</td><td>${stats(c.additions, c.deletions)}</td></tr>`
+<td class="grow"><a href="${base}/c/${c.sha}"><b>${esc(firstLine(c.message))}</b></a><div class="muted">${esc(c.summary)}</div></td>
+<td class="muted">${esc(c.author)}</td><td>${plural(c.files.length, "file")}</td><td>${stats(c.additions, c.deletions)}</td></tr>`
     )
     .join("");
   return page(
@@ -124,8 +125,8 @@ export function renderOverview(r, base) {
     `${header(r)}<h1>${esc(r.title)}</h1>
 <div class="card hero"><div><div class="big">${fmt(r.overall)}</div><div class="muted">overall / 10</div><div class="pill">${esc(RECOMMENDATION[r.recommendation] ?? r.recommendation)}</div></div><div>${bars}</div></div>
 <div class="card">${esc(r.summary)}</div>
-<h2>Commits (${r.commits.length}) · ${r.files.length} files · ${stats(r.additions, r.deletions)}</h2>
-<table class="list"><tr><td>🗂️</td><td colspan="4"><a href="${base}/c/all"><b>All changes combined</b></a><div class="muted">Every file in the PR, with review notes shown on the lines they refer to.</div></td></tr>${commits}</table>
+<h2>Commits (${r.commits.length}) · ${plural(r.files.length, "file")} · ${stats(r.additions, r.deletions)}</h2>
+<table class="list"><tr><td>🗂️</td><td class="grow" colspan="4"><a href="${base}/c/all"><b>All changes combined</b></a><div class="muted">Every file in the PR, with review notes shown on the lines they refer to.</div></td></tr>${commits}</table>
 <h2>Things to look at (${r.findings.length})</h2>
 ${r.findings.map((f) => `<div class="card">${findingHtml(r, f)}</div>`).join("") || `<p class="muted">Nothing worth flagging.</p>`}
 ${r.strengths.length ? `<h2>What's good</h2><ul>${r.strengths.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
@@ -172,8 +173,8 @@ ${rest.join("\n").trim() ? `<pre class="card">${esc(rest.join("\n").trim())}</pr
   return page(
     `${subject} · ${r.title}`,
     `${header(r)}<p class="crumb"><a href="${base}">← Back to review</a></p><h1>${esc(subject)}</h1>${intro}
-<h2>${files.length} files changed</h2>
-<table class="list">${files.map((f, i) => `<tr><td><a href="#file-${i}">${esc(f.filename)}</a></td><td style="text-align:right">${stats(f.additions, f.deletions)}</td></tr>`).join("")}</table>
+<h2>${plural(files.length, "file")} changed</h2>
+<table class="list">${files.map((f, i) => `<tr><td class="grow"><a href="#file-${i}">${esc(f.filename)}</a></td><td style="text-align:right">${stats(f.additions, f.deletions)}</td></tr>`).join("")}</table>
 ${files.map((f, i) => renderFile(r, f, i, notesFor(f))).join("")}`
   );
 }
