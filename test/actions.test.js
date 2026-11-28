@@ -20,12 +20,13 @@ const review = {
   ],
 };
 
-function fakeOctokit(reject422 = 0) {
+function fakeOctokit(reject422 = 0, head = SHA) {
   const sent = [];
   return {
     sent,
     rest: {
       pulls: {
+        get: async () => ({ data: { head: { sha: head } } }),
         createReview: async (p) => {
           sent.push(p);
           if (sent.length <= reject422) throw Object.assign(new Error("Unprocessable"), { status: 422 });
@@ -58,6 +59,22 @@ test("request changes falls back to one comment when GitHub rejects a line comme
   assert.deepEqual(octokit.sent[1].comments, []);
   assert.match(octokit.sent[1].body, /Please fix\.\n\n- 🔴 Critical \(must fix\): \*\*XSS\*\*/);
   await assert.rejects(postReview(octokit, review, { action: "merge", picks: [], body: "" }), /approve, request-changes or comment/);
+});
+
+test("approving is refused once the PR has new commits; comments still post", async () => {
+  const moved = fakeOctokit(0, "b".repeat(40));
+  await assert.rejects(postReview(moved, review, { action: "approve", picks: [], body: "LGTM" }), /Not approved: the pull request has new commits since this review \(aaaaaaa → bbbbbbb\)/);
+  assert.equal(moved.sent.length, 0, "nothing was posted");
+  await postReview(moved, review, { action: "comment", picks: [], body: "One question." });
+  assert.equal(moved.sent[0].event, "COMMENT");
+});
+
+test("issue numbers the review doesn't have are an error, not silently dropped", async () => {
+  const octokit = fakeOctokit();
+  await assert.rejects(postReview(octokit, review, { action: "comment", picks: [2, 9], body: "x" }), /This review has no issue 9: its issues are 1 to 3/);
+  await assert.rejects(openFollowUpIssue(octokit, review, { picks: [4], note: "" }), /no issue 4/);
+  await assert.rejects(openFollowUpIssue(octokit, { ...review, issues: [] }, { picks: [1], note: "" }), /it found none/);
+  assert.equal(octokit.sent.length, 0);
 });
 
 test("follow-up issue: the picked issues as a checklist that links back to the PR", async () => {

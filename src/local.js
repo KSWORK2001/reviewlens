@@ -132,10 +132,7 @@ const stdin = () => (process.stdin.isTTY ? "" : readStdin(process.stdin));
 
 async function act([id, action], { picks }) {
   const r = await loadPullRequestReview(id);
-  const octokit = ghOctokit();
-  const { data } = await octokit.rest.pulls.get({ owner: r.owner, repo: r.repo, pull_number: r.number });
-  if (data.head.sha !== r.headSha) console.error(`Note: the pull request has new commits since this review (${r.headSha.slice(0, 7)} → ${data.head.sha.slice(0, 7)}).`);
-  console.log(`Posted: ${await postReview(octokit, r, { action, picks, body: await stdin() })}`);
+  console.log(`Posted: ${await postReview(ghOctokit(), r, { action, picks, body: await stdin() })}`);
 }
 
 async function issue([id], { picks }) {

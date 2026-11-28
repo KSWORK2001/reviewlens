@@ -1,7 +1,7 @@
 {
   "name": "reviewlens",
   "version": "2.0.0",
-  "description": "Personal review aid: reviews a GitHub pull request, the PRs waiting for your review, or your local changes with Claude, and writes an HTML page with the verdict, how it works, issues with fixes and questions for the author. Never posts to GitHub.",
+  "description": "Personal review aid: reviews a GitHub pull request, the PRs waiting for your review, or your local changes with Claude, and writes an HTML page with the verdict, how it works, issues with fixes and questions for the author. Approves, requests changes, comments and opens follow-up issues only when you ask, and keeps your loose ends per repo.",
   "scripts": {
     "test": "node --test",
     "review": "node src/local.js"

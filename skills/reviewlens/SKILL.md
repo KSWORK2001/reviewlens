@@ -16,7 +16,7 @@ The plugin runs as:
 node "${CLAUDE_PLUGIN_ROOT}/src/local.js" --intensity '${user_config.intensity}' <arguments>
 ```
 
-Always pass `--intensity` exactly like that, in single quotes. A `--chill`, `--moderate` or `--assertive` in the request overrides it for one review. Run it from the user's project folder with the Bash tool. Show any error and stop; usual causes: `gh` isn't signed in (`gh auth login`), or `claude` isn't on the PATH.
+Always pass `--intensity` exactly like that, in single quotes. Put each of the user's arguments in single quotes too, like `'#123'` or `'feature/login'`: unquoted, a `#` starts a shell comment and the argument silently disappears. A `--chill`, `--moderate` or `--assertive` in the request overrides the intensity for one review. Run it from the user's project folder with the Bash tool. Show any error and stop; usual causes: `gh` isn't signed in (`gh auth login`), or `claude` isn't on the PATH.
 
 ## Reviewing
 
@@ -45,7 +45,7 @@ Only when the user asks for one of these on a PR you reviewed. First draft the t
 - Comment without a verdict (post feedback): `act <review ID> comment [--issues 4]`
 - Open a follow-up issue for loose ends, e.g. when the PR has to merge for a deadline: `issue <review ID> --issues 2,4`, with an optional opening note on stdin. Offer to also note it as a loose end.
 
-`--issues` takes issue numbers from the review. Each one on a changed line becomes a line comment, with a one-click suggestion when the fix is local; the rest are listed in the text. Report the link it prints. GitHub doesn't let anyone approve or request changes on their own pull request; if it says so, offer a comment instead.
+`--issues` takes issue numbers from the review. Each one on a changed line becomes a line comment, with a one-click suggestion when the fix is local; the rest are listed in the text. Report the link it prints. GitHub doesn't let anyone approve or request changes on their own pull request; if it says so, offer a comment instead. If an approval is refused because the pull request has new commits since the review, offer to review it again, then approve from the new review.
 
 For anything else a reviewer does on GitHub (reply to a thread, re-request a review), use `gh` yourself, with the same rule: show the exact action and text, and act only on a yes.
 

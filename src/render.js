@@ -90,7 +90,13 @@ function commentMd(f, suggest) {
 }
 
 const issueMd = (r, f) => `**${prose(f.title)}** · [\`${loc(f)}\`](${fileUrl(r, f)})\n  ${prose(f.problem)}\n  **Fix:** ${prose(f.fix)}`;
-const picked = (r, picks) => numbered(r).filter((f) => picks.includes(f.n));
+// The issues the user picked by number; a number the review doesn't have is an error, so nothing posts that they didn't approve.
+function picked(r, picks) {
+  const issues = numbered(r);
+  const missing = picks.filter((n) => !issues.some((f) => f.n === n));
+  if (missing.length) throw new Error(`This review has no issue ${missing.join(", ")}: ${issues.length ? `its issues are 1 to ${issues.length}` : "it found none"}.`);
+  return issues.filter((f) => picks.includes(f.n));
+}
 
 // A GitHub review in the user's words, plus the issues they picked: a line comment (with a one-click suggestion when
 // the fix is local) for each one on a changed line, and a list in the body for the rest.

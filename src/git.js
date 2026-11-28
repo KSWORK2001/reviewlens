@@ -72,13 +72,13 @@ export function repoName(cwd) {
 
 const sum = (files, key) => files.reduce((n, f) => n + f[key], 0);
 
-// Everything on this branch that `base` doesn't have, committed or not: by default the remote's default branch,
-// else the upstream branch, else just the uncommitted changes.
+// Everything on this branch that `base` doesn't have, committed or not: by default the remote's default branch
+// (origin/HEAD, else origin/main or origin/master), else the upstream branch, else just the uncommitted changes.
 export function collectLocalChanges(cwd, base) {
   const root = git(cwd, "rev-parse", "--show-toplevel").trim();
   if (!resolves(root, "HEAD")) throw new Error("This repository has no commits yet, so there's nothing to compare against.");
   if (base && !resolves(root, base)) throw new Error(`\`${base}\` isn't a branch, tag or commit in this repository.`);
-  base ||= ["origin/HEAD", "@{upstream}"].find((ref) => resolves(root, ref)) ?? "HEAD";
+  base ||= ["origin/HEAD", "origin/main", "origin/master", "@{upstream}"].find((ref) => resolves(root, ref)) ?? "HEAD";
   const baseName = base === "HEAD" ? base : git(root, "rev-parse", "--abbrev-ref", base).trim() || base;
   const mergeBase = git(root, "merge-base", "HEAD", base).trim();
   const headSha = git(root, "rev-parse", "HEAD").trim();

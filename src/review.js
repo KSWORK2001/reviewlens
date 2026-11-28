@@ -200,7 +200,12 @@ export function buildPrompts(pr, contents = {}) {
     if (!f.patch) {
       // No text diff: binary, or too big for GitHub to diff. The full file, when there is one, is what gets reviewed.
       units.push({ diff: `${head}(no text diff${text == null ? ": binary or unreadable" : "; the full file is in full_files"})\n\n`, full: "" });
-      for (const piece of full ? splitLines(full, room) : []) units.push({ diff: "", full: piece });
+      // A file too big for one part is split, and every piece keeps its own tag, so issues in it can name the file.
+      const pieces = text == null ? [] : splitLines(numbered(text), room - f.filename.length - 100);
+      pieces.forEach((piece, i) => {
+        const part = pieces.length > 1 ? ` part="${i + 1} of ${pieces.length}"` : "";
+        units.push({ diff: "", full: `<file path="${f.filename}"${part}>\n${piece.replace(/\n$/, "")}\n</file>\n\n` });
+      });
       continue;
     }
     const pieces = splitPatch(f.patch, room - head.length - 100).map((p, i, all) => `${head.trimEnd()}${all.length > 1 ? ` (part ${i + 1} of ${all.length})` : ""}\n${p}\n\n`);

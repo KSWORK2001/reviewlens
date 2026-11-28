@@ -10,6 +10,13 @@ const MAX_BODY = 65_000; // GitHub rejects bodies over 65,536 characters
 export async function postReview(octokit, r, { action, picks, body }) {
   const event = EVENTS[action];
   if (!event) throw new Error(`The action must be approve, request-changes or comment, not "${action}".`);
+  const { data: pr } = await octokit.rest.pulls.get({ owner: r.owner, repo: r.repo, pull_number: r.number });
+  if (pr.head.sha !== r.headSha) {
+    const moved = `the pull request has new commits since this review (${r.headSha.slice(0, 7)} → ${pr.head.sha.slice(0, 7)})`;
+    // Approving would sign off on commits nobody reviewed; comments and change requests still stand.
+    if (event === "APPROVE") throw new Error(`Not approved: ${moved}. Review it again first.`);
+    console.error(`Note: ${moved}.`);
+  }
   const post = (inline) => {
     let { body: text, comments } = githubReview(r, { picks, body, inline });
     if (text.length > MAX_BODY) text = `${text.slice(0, MAX_BODY - 20)}\n\n…cut short.`;

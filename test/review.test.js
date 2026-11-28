@@ -117,6 +117,12 @@ test("buildPrompts reviews every file: a change over the budget is split into pa
   assert.equal(prompts.join("").match(/^\+x$/gm).length, 300_000, "every line of the big file is in some part");
   const noDiff = buildPrompts({ ...pr, files: [{ ...files[0], patch: null }] }, CONTENT);
   assert.match(noDiff[0], /<file path="src\/app\.js">[\s\S]*no text diff; the full file is in full_files/, "a file GitHub won't diff is reviewed from its full text");
+  const bigText = "z();\n".repeat(200_000);
+  const bigNoDiff = buildPrompts({ ...pr, files: [{ ...files[0], filename: "gen.js", patch: null }] }, { "gen.js": bigText }).join("");
+  const tags = bigNoDiff.match(/<file path="gen\.js" part="\d+ of \d+">/g);
+  assert.ok(tags.length > 1, "a big file with no diff is split, and every piece names its file");
+  assert.equal(bigNoDiff.match(/\| z\(\);$/gm).length, 200_000, "no line is lost");
+  assert.match(bigNoDiff, /<file path="gen\.js" part="2 of \d+">\n\s*\d+ \| z\(\);/, "line numbers carry on in later pieces");
 });
 
 test("a change reviewed in parts is combined into one review, with the chosen intensity", async () => {

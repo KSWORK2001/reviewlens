@@ -129,4 +129,14 @@ test("local review: only uncommitted changes when there's no remote", (t) => {
   assert.equal(changes.title.startsWith("Uncommitted changes on "), true);
   assert.deepEqual(changes.commits.map((c) => c.sha), ["uncommitted"]);
   assert.throws(() => collectLocalChanges(dir, "nope"), /isn't a branch/);
+
+  // A new branch with no upstream, in a clone with no origin/HEAD, still compares against origin/main.
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("checkout", "-q", "--", "a.js");
+  git("switch", "-qc", "topic");
+  writeFileSync(join(dir, "a.js"), "ichi();\n");
+  git("commit", "-qam", "Japanese");
+  const branch = collectLocalChanges(dir);
+  assert.equal(branch.base, "origin/main");
+  assert.deepEqual(branch.commits.map((c) => c.message), ["Japanese"]);
 });
