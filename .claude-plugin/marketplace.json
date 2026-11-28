@@ -1,0 +1,14 @@
+{
+  "name": "reviewlens",
+  "description": "ReviewLens, a Claude Code plugin for pull request and local change reviews",
+  "owner": {
+    "name": "KSWORK2001"
+  },
+  "plugins": [
+    {
+      "name": "reviewlens",
+      "source": "./",
+      "description": "Personal review aid: reviews a GitHub pull request, the PRs waiting for your review, or your local changes with Claude, and writes an HTML page with the verdict, how it works, issues with fixes and questions for the author. Approves, requests changes, comments and opens follow-up issues only when you ask, and keeps your loose ends per repo."
+    }
+  ]
+}

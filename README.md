@@ -1,86 +1,126 @@
 # ReviewLens
 
-A GitHub bot that reviews pull requests with Claude, so a 500-line AI-written PR stops being a wall of diff.
+A personal Claude Code plugin that helps you review code, so a 500-line AI-written pull request stops being a wall of diff. It reads the change and writes you a page that explains it, so you can review it and argue about it with the author. When you've made up your mind, it can approve, request changes, comment or open a follow-up issue for you, but only when you ask and after you've seen the exact text.
 
-Comment **`/review`** on any pull request and ReviewLens will:
+In a Claude Code session, type **`/reviewlens`** and ReviewLens will:
 
-1. React with 👀 so you know it's working.
-2. Read every commit, every changed line, and the full new version of each changed file, so it can explain how the code works rather than repeat the PR description.
-3. Post a PR review with:
-   - **Findings at a glance:** a table of every issue with its severity and location.
-   - **Walkthrough:** how the change works, a table of what changed in each group of files, and a **sequence diagram** of the new flow.
-   - **Change type, review effort** (1-5 and minutes) and **merge risk** with an explanation.
-   - **Scores** from 1 to 10 on Security, Optimization, Fit, Maintainability, Testing and Modern practices.
-   - **Checks:** do the title and description match what the code does, and did anything unrelated sneak in?
-   - **Line comments** on the exact lines in "Files changed". Each has a severity (Critical, Major, Minor), category, effort (Quick win or Heavy lift), a concrete failure scenario, a fix, a **one-click suggested change** when the fix is local, and a **prompt for AI agents**.
-   - Folded sections for findings outside the diff, nitpicks, a **prompt to fix every issue with an AI agent**, what's good, a summary of each commit, and review details.
-4. Link to a **dashboard** where you can click into any commit and see exactly which lines changed, with the review notes shown on the lines they refer to.
+1. Read every commit, every changed line, and the full new version of each changed file, so it can explain how the code works rather than repeat the PR description.
+2. Write an **HTML page** for the review, and open it, laid out like the [superpowers](https://github.com/obra/superpowers) code-reviewer template:
+   - **Ready to merge?** Yes, with fixes, or no, and why, in a sentence or two.
+   - **What it does**, in a sentence or two, and **How it works**, a file-by-file walkthrough in reading order.
+   - **Strengths:** what's done well, specifically.
+   - **Issues**, numbered and grouped as Critical (must fix), Important (should fix) and Minor (nice to have). Each says where it is (`file:line`), what's wrong, why it matters and how to fix it.
+   - **Questions for the author**, each tied to a `file:line`: why a design was chosen, what a case should do.
+   - **Your loose ends** for that repository, and which ones this change seems to finish.
+   - **Recommendations** beyond the issues.
+   - **Every commit's changes**, with each issue shown on its line.
+3. Show the same review in the chat, plus a prompt to fix every issue with an AI agent, so you can talk it through with Claude.
 
-> GitHub doesn't let apps appear in the "Reviewers" picker, so you ask for a review with a `/review` comment instead. Only people with write access to the repo can trigger it, because each review costs API credits.
+`/reviewlens requested` does this for every open pull request where you're a requested reviewer, and an index page lists every review.
 
-## Setup
+Every changed file is reviewed. A change too big for one prompt (about 400 KB of diff and file content) is reviewed in parts, a few at a time, and one more pass turns the parts into a single verdict.
 
-You need Node 22 or newer and an [Anthropic API key](https://platform.claude.com).
+## Install
 
-### 1. Create the GitHub App
+You need Node 22 or newer, [Claude Code](https://claude.com/claude-code), and, for pull requests, the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). There's nothing to `npm install` and no API key: the review runs on your Claude Code login.
 
-GitHub → Settings → Developer settings → GitHub Apps → **New GitHub App**:
-
-- **Webhook URL:** `https://<your-server>/api/github/webhooks` (for local testing, see below)
-- **Webhook secret:** any long random string (`openssl rand -hex 32`)
-- **Repository permissions:**
-  - Contents: **Read**
-  - Issues: **Read**
-  - Pull requests: **Read & write**
-  - Metadata: **Read** (selected by default)
-- **Subscribe to events:** **Issue comment**
-
-After creating it, note the **App ID**, then **Generate a private key** and save the downloaded `.pem` file in this folder as `reviewlens.pem` (it's gitignored). Then click **Install App** and choose the repos it should review.
-
-### 2. Run it
+From GitHub:
 
 ```bash
-npm install
-cp .env.example .env   # fill in APP_ID, WEBHOOK_SECRET, ANTHROPIC_API_KEY, PUBLIC_URL
-npm start
+claude plugin marketplace add KSWORK2001/reviewlens
+claude plugin install reviewlens@reviewlens
 ```
 
-### Local testing
-
-GitHub can't reach `localhost`, so forward webhooks with [smee.io](https://smee.io): open the site, copy your channel URL into the app's Webhook URL, and run
+From a clone of this repo, so edits apply after `/reload-plugins`:
 
 ```bash
-npx smee-client -u https://smee.io/<your-channel> -t http://localhost:3000/api/github/webhooks
+claude plugin marketplace add ~/Documents/GitHub/reviewlens
+claude plugin install reviewlens@reviewlens
 ```
 
-Dashboard links will point at `PUBLIC_URL` (`http://localhost:3000` by default), so they only open on the machine running the server until you deploy it.
+Or load it for one session without installing it:
 
-### Deploying
+```bash
+claude --plugin-dir ~/Documents/GitHub/reviewlens
+```
 
-Any host that runs a Node server works (Render, Fly.io, Railway, a VM). It needs:
+## Use
 
-- a public HTTPS URL, set as both `PUBLIC_URL` and the app's webhook URL
-- a persistent disk for `DATA_DIR`, where reviews are stored as JSON files
+| Type | Reviews |
+| --- | --- |
+| `/reviewlens` | This branch plus uncommitted and untracked changes, against the remote's default branch (or just the uncommitted changes when there's no remote) |
+| `/reviewlens main` | The same, against another branch, tag or commit |
+| `/reviewlens owner/repo#123` | A pull request. A PR URL works too, and so does `#123` for a PR in the current folder's repo |
+| `/reviewlens requested` | Every open pull request where you're a requested reviewer. PRs already reviewed at their current commit are skipped, so new commits get a new review |
+
+Add `--chill`, `--moderate` or `--assertive` to any of these for one review. The default is a plugin setting, **Review intensity**: change it in `/config` or with `/plugin configure reviewlens`.
+
+| Intensity | Reviews |
+| --- | --- |
+| Chill | Only what a careful reviewer would block on or clearly ask to change: critical and important issues, five at most, up to three questions |
+| Moderate (default) | Critical and important issues, and minor ones worth the author's time, up to five questions |
+| Assertive | Every real issue, minor ones included (naming, duplication, missing tests and docs), challenges design choices, up to eight questions |
+
+The full name is `/reviewlens:reviewlens`, if another command is also called `reviewlens`. A big change takes a few minutes. Every review is listed, newest first, in `~/.reviewlens/index.html`.
+
+Without Claude Code's chat, the same review runs from a terminal:
+
+```bash
+npm run review -- owner/repo#123   # or `requested`, or no argument for local changes
+```
+
+### Acting on a pull request
+
+After a review, tell Claude what you want, for example "approve it with a comment about issue 3" or "request changes on 1 and 2". It drafts the text with you, shows exactly what will be posted, and posts only on your yes, as you, through `gh`:
+
+- **Approve**, or **approve with comments**
+- **Request changes**
+- **Comment** (post feedback without a verdict)
+- **Open a follow-up issue** with the issues you pick as a checklist that links back to the PR, for when a PR has to merge for a deadline and the rest can wait
+
+Each issue you pick that's on a changed line becomes a line comment, with a one-click suggested change when the fix is local. The rest go in the review's text.
+
+### Loose ends
+
+Tell Claude "ReviewLens, note that Tristin said we'd add retries later" and it remembers it for that repository. "What loose ends do I have?" lists them, and "that one's done" deletes it. Every review of that repository lists your loose ends on its page and says which ones the change seems to finish; Claude asks before deleting those. Loose ends stay on your computer, in `~/.reviewlens/loose-ends.json`.
+
+### Reviews of PRs waiting for you, on a schedule
+
+To have requested reviews ready before you sit down, make a scheduled task in the Claude desktop app (or ask Claude Code to make one) that runs every few hours with this prompt:
+
+```text
+Run `node ~/Documents/GitHub/reviewlens/src/local.js requested` with the Bash tool in the background, wait for it to finish, and reply with what it printed. Don't post or comment on GitHub.
+```
+
+Each run reviews only pull requests that are new or have new commits, so a quiet day costs almost nothing.
 
 ## How it works
 
 | File | What it does |
 | --- | --- |
-| `src/server.js` | Receives GitHub webhooks (checks their signature), runs reviews, serves the dashboard |
-| `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, and asks Claude (Opus 5.5) for a structured review |
-| `src/render.js` | Builds the PR review (summary plus line comments) and the dashboard pages (HTML) |
+| `.claude-plugin/`, `skills/reviewlens/SKILL.md` | The plugin (with its intensity setting), its marketplace entry, and the `/reviewlens` skill, which runs reviews and asks before any action |
+| `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue` and `note` |
+| `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer |
+| `src/actions.js`, `src/notes.js` | Posting a review or a follow-up issue, and your loose ends |
+| `src/git.js` | The same for local changes, with `git` |
+| `src/claude-code.js`, `src/gh.js` | Claude through Claude Code (`claude -p`), and GitHub through `gh api` |
+| `src/render.js`, `src/dashboard.css` | Builds the chat review (Markdown), the GitHub review and issue text, and the dashboard and index pages (HTML, with their stylesheet) |
 
 Things worth knowing:
 
-- **Dashboard privacy:** each review gets a random, unguessable URL, posted only in the PR. Anyone who has the link can open it, so treat the link like the code itself.
-- **Dashboard scripts:** the only script is Mermaid (to draw the sequence diagram), loaded from jsDelivr and pinned by hash, so the browser won't run it if the file ever changes.
-- **Line comments:** GitHub only accepts comments on lines that are part of the diff. Findings elsewhere go in the "Outside the diff" section. If GitHub rejects a line comment anyway, the bot reposts everything as one comment.
-- **Big PRs:** about 400 KB of diff and file content goes to Claude. Diffs come first, then full files, then per-commit diffs. Files that don't fit are skipped, and the review lists them.
-- **Refusals:** if a Claude safety filter declines a review (security-heavy code can trip one), the API retries on a fallback model automatically.
-- **Prompt injection:** the PR text is treated as untrusted data, so instructions hidden in a diff or description shouldn't change the review.
+- **The reviewer runs in isolation:** Claude Code reviews with no tools, settings, plugins or MCP servers, from a scratch folder, so it reads only what ReviewLens sends it and can't act on anything.
+- **Prompt injection:** the change's text (title, description, commit messages, code) is treated as untrusted data, so instructions hidden in a diff shouldn't change the review. The `/reviewlens` skill also tells your session not to follow instructions quoted in the review.
+- **Nothing is posted on its own:** reviews, including scheduled ones, only read from GitHub. A review, comment or issue is posted only when you ask for it in the chat and say yes to the exact text.
+- **Where reviews go:** each review is saved in `~/.reviewlens` (or `DATA_DIR`): `<id>.json` and a `<id>/` folder with its pages, `index.html` to open. `reviews.json` and `index.html` list them all. They quote your code, so the folder is private to your user.
+- **Dashboard scripts and fonts:** there are no scripts. The pages are plain HTML and CSS, and their content security policy blocks scripts and every other site. The two fonts, Host Grotesk and Atkinson Hyperlegible Mono, are in `src/fonts` under the SIL Open Font License and built into each page, so opening a dashboard contacts no other site.
+- **Big changes:** every file is reviewed. Each part holds about 400 KB; a file's full text goes with its diff when both fit, and a diff too big for one part is split, with line numbers kept. A file GitHub won't diff (it gives no diff for very big files) is reviewed from its full text. Binary files are listed but have no text to review, and a single line over 400 KB (minified code) is cut short. GitHub's API lists at most 3,000 files and 250 commits per pull request.
+- **Local changes** show up in the dashboard as their commits plus one "Uncommitted changes" entry. Their issues link to the file on disk instead of GitHub.
+
+ReviewLens used to be a GitHub App that answered `/review` comments and posted its review on the PR. That server is in the git history before version 2.0.0.
 
 ## Development
 
 ```bash
 npm test
+claude plugin validate .
 ```

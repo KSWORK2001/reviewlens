@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPrompt, reviewPullRequest } from "../src/review.js";
-import { buildReview, parsePatch, renderCommit, renderOverview } from "../src/render.js";
+import { BUDGET, buildPrompts, INTENSITIES, reviewChanges, reviewPullRequest, splitPatch } from "../src/review.js";
+import { ASSETS, parsePatch, renderCommit, renderOverview, reviewMarkdown } from "../src/render.js";
 
 const SHA = "a".repeat(40);
 const PATCH = "@@ -1,3 +1,4 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n+const c = `<script>alert(1)</script>`;\n end();";
@@ -16,7 +16,7 @@ const octokit = {
   paginate: async (endpoint) =>
     endpoint === "listFiles"
       ? files
-      : [{ sha: SHA, commit: { message: "Add login\n\nWith details", author: { name: "Dev", date: "2026-01-01T00:00:00Z" } }, author: { login: "dev" } }],
+      : [{ sha: SHA, commit: { message: "Add login\n\nWith details that wrap\nonto a second line.\n- and a list item\n\nCo-Authored-By: Dev <dev@example.com>", author: { name: "Dev", date: "2026-01-01T00:00:00Z" } }, author: { login: "dev" } }],
   rest: {
     pulls: {
       listFiles: "listFiles",
@@ -45,45 +45,33 @@ const octokit = {
   },
 };
 
-const finding = (over) => ({
-  severity: "major",
-  category: "security",
-  effort: "quick_win",
+const issue = (over) => ({
+  severity: "important",
+  title: "T",
   file: "src/app.js",
   start_line: null,
   line: null,
-  title: "T",
-  explanation: "E",
-  fix: "F",
+  problem: "P.",
+  impact: "I.",
+  fix: "F.",
   replacement: "",
-  agent_prompt: "Do it",
   ...over,
 });
 
 const ai = {
-  walkthrough: "Adds a login constant used by the app.",
-  change_type: "feature",
-  effort: { level: 9, minutes: 15 },
-  risk: { level: "high", explanation: "Injects raw HTML." },
-  changes: [{ title: "Login", files: ["src/app.js", "src/b.js"], summary: "Defines c | d." }],
-  sequence_diagram: "sequenceDiagram\n  User->>App: GET /",
-  checks: [
-    { name: "title", passed: true, explanation: "Matches." },
-    { name: "description", passed: false, explanation: "Doesn't mention HTML." },
-  ],
-  recommendation: "request_changes",
-  scores: [
-    { category: "security", score: 12, reason: "Injects | raw HTML" },
-    { category: "testing", score: 4, reason: "No tests" },
-  ],
-  findings: [
-    finding({ severity: "critical", title: "XSS", start_line: 2, line: 3, replacement: "const b = 3;\nconst c = escape(x);" }),
-    finding({ title: "Across hunks", file: "src/b.js", start_line: 1, line: 10, replacement: "once();" }),
-    finding({ title: "Far away", line: 40, explanation: "Returns Promise<void> early." }),
-    finding({ severity: "minor", category: "testing", title: "No tests", file: "test/x.js" }),
-    finding({ severity: "nitpick", category: "maintainability", title: "Name", line: 1 }),
-  ],
+  summary: "Adds a login constant used by the app.",
+  walkthrough: [{ file: "src/b.js", what: "Renames `one` to `uno`." }],
   strengths: ["Small change"],
+  issues: [
+    issue({ severity: "minor", title: "No tests", file: "test/x.js" }),
+    issue({ severity: "critical", title: "XSS", start_line: 2, line: 3, replacement: "const b = 3;\nconst c = escape(x);" }),
+    issue({ title: "Across hunks", file: "src/b.js", start_line: 1, line: 10, replacement: "once();" }),
+    issue({ title: "Far away", line: 40, problem: "Returns Promise<void> early." }),
+  ],
+  questions: [{ question: "Why <Spanish> names?", file: "src/b.js", line: 1 }],
+  recommendations: ["Add a test for 'login' that checks `a's \"b\"` stays as written"],
+  verdict: { ready: "with_fixes", reasoning: "Fine once the XSS is fixed." },
+  loose_ends_done: [],
   commits: [{ sha: SHA.slice(0, 7), summary: "Introduces c." }],
 };
 
@@ -106,54 +94,99 @@ test("parsePatch tracks old and new line numbers", () => {
   );
 });
 
-test("buildPrompt leaves out files over the budget and says so", () => {
-  const huge = { ...files[0], filename: "big.min.js", patch: "+x".repeat(300_000) };
-  const { prompt, omitted } = buildPrompt({ owner: "o", repo: "r", number: 1, title: "t", author: "a", head: "h", base: "b", body: "", files: [files[0], huge], commits: [] });
-  assert.deepEqual(omitted, ["big.min.js"]);
-  assert.match(prompt, /src\/app\.js/);
+test("splitPatch cuts a huge diff into pieces that keep their line numbers", () => {
+  const patch = `@@ -1,3 +1,3 @@\n${Array.from({ length: 3000 }, (_, i) => `+line ${i}`).join("\n")}`;
+  const parts = splitPatch(patch, 10_000);
+  assert.ok(parts.length > 1 && parts.every((p) => p.length <= 10_000 + 100));
+  assert.equal(parts.join("\n").match(/^\+line /gm).length, 3000, "no line is lost");
+  const second = parsePatch(parts[1]);
+  assert.match(parts[1], /^@@ -1 \+\d+ @@ \(continued\)/);
+  assert.equal(second[1].text, `line ${second[1].new - 1}`, "a continued piece starts at the right new-file line");
 });
 
-test("full review: collects, asks Claude, builds the GitHub review, renders", async () => {
-  const r = await reviewPullRequest(octokit, { owner: "o", repo: "r", pull_number: 7 }, claude);
+test("buildPrompts reviews every file: a change over the budget is split into parts, none left out", () => {
+  const huge = { ...files[0], filename: "big.min.js", patch: `@@ -0,0 +1,300000 @@\n${"+x\n".repeat(300_000)}` };
+  const pr = { owner: "o", repo: "r", number: 1, title: "t", author: "a", head: "h", base: "b", body: "", files: [files[0], huge], commits: [] };
+  const one = buildPrompts({ ...pr, files: [files[0]] }, CONTENT);
+  assert.equal(one.length, 1);
+  assert.match(one[0], /<file path="src\/app\.js">/);
+  const prompts = buildPrompts(pr, CONTENT);
+  assert.ok(prompts.length >= 3, "the 900 KB diff needs several parts");
+  assert.ok(prompts.every((p) => p.length <= BUDGET));
+  assert.match(prompts[0], /split into \d+ parts by file\. This is part 1/);
+  assert.equal(prompts.join("").match(/^\+x$/gm).length, 300_000, "every line of the big file is in some part");
+  const noDiff = buildPrompts({ ...pr, files: [{ ...files[0], patch: null }] }, CONTENT);
+  assert.match(noDiff[0], /<file path="src\/app\.js">[\s\S]*no text diff; the full file is in full_files/, "a file GitHub won't diff is reviewed from its full text");
+});
+
+test("a change reviewed in parts is combined into one review, with the chosen intensity", async () => {
+  const systems = [];
+  const part = (n) => ({ ...ai, walkthrough: [{ file: `f${n}`, what: "w" }], issues: [issue({ title: `I${n}` })], questions: Array(5).fill({ question: "Q?", file: "f", line: null }), loose_ends_done: n === 1 ? [{ id: 7, how: "Adds retries." }, { id: 99, how: "x" }] : [] });
+  let calls = 0;
+  const fake = {
+    beta: {
+      messages: {
+        stream: (params) => {
+          systems.push(params.system);
+          const n = ++calls;
+          const reply = params.system.startsWith("You are a senior code reviewer. A change too big")
+            ? { summary: "All of it.", strengths: [], recommendations: [], verdict: { ready: "no", reasoning: "R." }, commits: [] }
+            : part(n);
+          return { finalMessage: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(reply) }] }) };
+        },
+      },
+    },
+  };
+  const big = { ...files[0], filename: "big.js", patch: `@@ -0,0 +1 @@\n${"+y\n".repeat(200_000)}` };
+  const change = { owner: "o", repo: "r", number: 1, title: "t", author: "a", head: "h", base: "b", body: "", files: [big, files[0]], commits: [], contents: {} };
+  const looseEnds = [{ id: 7, repo: "o/r", text: "Tristin said we'd add retries later", createdAt: "2026-11-01T00:00:00Z" }];
+  const r = await reviewChanges(change, { client: fake, intensity: "assertive", looseEnds });
+  assert.ok(r.parts > 1);
+  assert.equal(calls, r.parts + 1, "one call per part, then one to combine");
+  assert.ok(systems.slice(0, -1).every((s) => s.endsWith(INTENSITIES.assertive)));
+  assert.equal(r.summary, "All of it.");
+  assert.deepEqual(r.issues.map((f) => f.title), Array.from({ length: r.parts }, (_, i) => `I${i + 1}`), "every part's issues, in order");
+  assert.deepEqual(r.looseEndsDone.map((n) => [n.id, n.how]), [[7, "Adds retries."]], "made-up IDs are dropped");
+  assert.equal(r.intensity, "assertive");
+  assert.equal(r.questions.length, 8, "no more questions than one assertive review asks");
+  await assert.rejects(reviewChanges(change, { client: fake, intensity: "brutal" }), /chill, moderate or assertive/);
+});
+
+test("full review: collects, asks Claude, writes the Markdown review and the dashboard", async () => {
+  const r = await reviewPullRequest(octokit, { owner: "o", repo: "r", pull_number: 7 }, { client: claude });
 
   assert.equal(sent.model, "claude-opus-5-5");
   assert.equal(sent.output_config.format.type, "json_schema");
   assert.match(sent.messages[0].content, /<file path="src\/app\.js">\n {4}1 \| const a = 1;/, "full files are sent with line numbers");
   assert.equal(r.contents, undefined, "file contents aren't stored with the review");
-  assert.equal(r.scores[0].score, 10, "scores are clamped to 10");
-  assert.equal(r.effort.level, 5, "effort is clamped to 5");
-  assert.equal(r.overall, 7);
   assert.equal(r.commits[0].summary, "Introduces c.", "short SHAs from Claude still match");
 
-  const { body, comments } = buildReview(r, "https://lens.test/r/id");
-  assert.equal(comments.length, 2, "only actionable findings on changed lines become line comments");
-  const [xss, across] = comments;
-  assert.deepEqual([xss.path, xss.start_line, xss.line, xss.side], ["src/app.js", 2, 3, "RIGHT"]);
-  assert.match(xss.body, /````suggestion\nconst b = 3;\nconst c = escape\(x\);\n````/, "multi-line one-click suggestion");
-  assert.match(xss.body, /Prompt for AI agents[\s\S]*In src\/app\.js around lines 2-3: Do it/);
-  assert.equal(across.start_line, undefined, "a range spanning two hunks becomes a single-line comment");
-  assert.doesNotMatch(across.body, /````suggestion/, "and loses one-click apply, since it would replace the wrong lines");
-  assert.match(body, /Actionable comments: 4\*\* · \*\*Nitpicks: 1/);
-  assert.match(body, /Outside the diff \(2\)[\s\S]*Far away[\s\S]*No tests/);
-  assert.match(body, /Nitpicks \(1\)[\s\S]*Name/);
-  assert.match(body, /Returns Promise&lt;void> early\./, "angle brackets in prose survive GitHub's HTML filter");
-  assert.match(body, /```mermaid\nsequenceDiagram/);
-  assert.match(body, /Defines c \\\| d\./, "pipes are escaped inside tables");
-  assert.match(body, /⚠️ Needs attention \| Doesn't mention HTML/);
-  assert.match(body, new RegExp(`https://lens.test/r/id/c/${SHA}`));
-
-  const fallback = buildReview(r, "https://lens.test/r/id", { inline: false });
-  assert.equal(fallback.comments.length, 0);
-  assert.match(fallback.body, /<details open>\n<summary><b>📌 Findings \(4\)<\/b>[\s\S]*XSS/, "fallback puts every finding in the body");
+  const body = reviewMarkdown(r, "file:///lens/id/index.html");
+  assert.match(body, /^## ReviewLens: 🛠️ Ready to merge, with fixes\n\nFine once the XSS is fixed\./);
+  assert.match(body, /### How it works\n\n- `src\/b\.js`: Renames `one` to `uno`\.[\s\S]*### Strengths[\s\S]*### Issues \(4\)[\s\S]*Critical[\s\S]*1\. \*\*XSS[\s\S]*Important[\s\S]*3\. \*\*Far away[\s\S]*Minor[\s\S]*4\. \*\*No tests[\s\S]*### Questions for the author\n\n1\. Why &lt;Spanish> names\? · \[`src\/b\.js:1`\][\s\S]*### Recommendations/);
+  assert.match(body, /\[`src\/app\.js:2-3`\]\(https:\/\/github\.com\/o\/r\/blob\/a+\/src\/app\.js#L2-L3\)/, "issues link to their lines on GitHub");
+  assert.match(body, /Returns Promise&lt;void> early\./, "angle brackets in prose survive Markdown's HTML handling");
+  assert.match(body, /📊 \[Dashboard\]\(file:\/\/\/lens\/id\/index\.html\)/);
+  assert.match(body, /### Prompt to fix these with an AI agent\n\n````\n[\s\S]*In src\/app\.js around lines 2-3: XSS\. P\. Fix: F\./, "the AI agent prompt covers every issue");
+  assert.doesNotMatch(body, /<details>|<sub>/, "the chat has no folded sections");
 
   const all = renderCommit(r, "/r/id", "all");
   assert.ok(!all.includes("<script>alert"), "diff content is escaped");
-  assert.match(all, /class="note"[\s\S]*XSS/, "findings appear inline in the combined diff");
-  assert.match(all, /Login:<\/b> Defines c/, "file group summaries show on each file");
-  assert.match(renderCommit(r, "/r/id", SHA), /With details/);
+  assert.match(all, /id="note-1"[\s\S]*XSS/, "issues appear inline in the combined diff");
+  const commit = renderCommit(r, "/r/id", SHA);
+  assert.match(commit, /<p>With details that wrap onto a second line\.\n- and a list item<\/p>/, "hard wraps join, list items keep their line");
+  assert.match(commit, /<p class="message__trailer">Co-Authored-By: Dev &lt;dev@example\.com&gt;<\/p>/, "trailers are set apart");
   assert.equal(renderCommit(r, "/r/id", "b".repeat(40)), null);
   const overview = renderOverview(r, "/r/id");
-  assert.match(overview, /<pre class="mermaid">sequenceDiagram\n {2}User-&gt;&gt;App/);
-  assert.match(overview, /integrity="sha384-/);
+  assert.match(overview, /href="\/r\/id\/c\/all#note-1"/, "issues link to their note in the diff");
+  assert.match(overview, /href="https:\/\/github.com\/o\/r\/blob\/a+\/test\/x\.js"/, "files outside the PR link to GitHub");
   assert.match(overview, /Introduces c\./);
+  assert.match(overview, /How it works<\/h2>[\s\S]*href="\/r\/id\/c\/all#file-1"[\s\S]*Renames <code>one<\/code>/, "the walkthrough links to the file in the diff");
+  assert.match(overview, /Questions for the author<\/h2>[\s\S]*Q1[\s\S]*Why &lt;Spanish&gt; names\?/);
+  assert.doesNotMatch(overview, /<script/, "the dashboard runs no scripts");
+  assert.match(overview, /test for ‘login’ that checks <code>a&#39;s &quot;b&quot;<\/code>/, "prose gets curly quotes, code stays as written");
+  assert.match(overview, /<li class="issue" id="issue-1">[\s\S]*XSS/, "the ledger keys each issue by its number");
+  assert.match(overview, /<dt>Must fix<\/dt><dd class="mono"><a href="#critical">1<\/a>/, "the verdict counts link to their group");
+  assert.match(all, /<td><code>\+const c = `&lt;script&gt;/, "diff lines are marked as code");
+  for (const [path, body] of Object.entries(ASSETS)) assert.ok(body.length > 10_000 && overview.includes(path), `${path} ships and is used`);
 });
