@@ -7,6 +7,11 @@ const READY_ICON = { yes: "✅", with_fixes: "🛠️", no: "🛑" };
 const SEVERITIES = ["critical", "important", "minor"];
 const SEVERITY = { critical: "Critical", important: "Important", minor: "Minor" };
 const URGENCY = { critical: "must fix", important: "should fix", minor: "nice to have" };
+// What kind of problem an issue is (ponytail's review order), and for lean ones about how many lines its fix removes.
+const KIND = { bug: "Bug", risk: "Risk", scale: "Scale", test: "Missing test", speed: "Speed", lean: "Lean", other: "" };
+const saves = (f) => (f.kind === "lean" && f.lines_saved > 0 ? f.lines_saved : 0);
+const kindLabel = (f) => [KIND[f.kind], saves(f) && `−${plural(saves(f), "line")}`].filter(Boolean).join(", ");
+const linesSaved = (r) => r.issues.reduce((n, f) => n + saves(f), 0);
 const INTENSITY = { chill: "Chill", moderate: "Moderate", assertive: "Assertive" };
 const DOT = { critical: "🔴", important: "🟠", minor: "🟡" };
 const AGENT_PREAMBLE =
@@ -135,6 +140,7 @@ export function reviewMarkdown(r, dashboardUrl) {
   const issues = numbered(r);
   const v = r.verdict.ready;
   const out = [`## ReviewLens: ${READY_ICON[v]} ${READY[v]}`, "", prose(r.verdict.reasoning), "", `**What it does:** ${prose(r.summary)}`];
+  if (r.assumed_load) out.push("", `**Judged for:** ${prose(r.assumed_load)}`);
   if (r.walkthrough.length) out.push("", "### How it works", "", ...r.walkthrough.map((w) => `- \`${w.file}\`: ${prose(w.what)}`));
   if (r.strengths.length) out.push("", "### Strengths", "", ...r.strengths.map((s) => `- ${prose(s)}`));
   out.push("", `### Issues (${issues.length})`);
@@ -145,10 +151,11 @@ export function reviewMarkdown(r, dashboardUrl) {
     out.push("", `**${severityMd(s)}**`, "");
     out.push(
       group
-        .map((f) => `${f.n}. **${prose(f.title)}** · [\`${loc(f)}\`](${fileUrl(r, f)})\n   ${prose(f.problem)}\n   **Why it matters:** ${prose(f.impact)}\n   **Fix:** ${prose(f.fix)}`)
+        .map((f) => `${f.n}. **${prose(f.title)}** · [\`${loc(f)}\`](${fileUrl(r, f)})${kindLabel(f) ? ` · ${kindLabel(f)}` : ""}\n   ${prose(f.problem)}\n   **Why it matters:** ${prose(f.impact)}\n   **Fix:** ${prose(f.fix)}`)
         .join("\n\n")
     );
   }
+  if (linesSaved(r)) out.push("", `**Lean:** about −${plural(linesSaved(r), "line")} possible.`);
   if (r.questions.length) {
     out.push("", "### Questions for the author", "", ...r.questions.map((q, i) => `${i + 1}. ${prose(q.question)} · [\`${loc(q)}\`](${fileUrl(r, q)})`));
   }
@@ -241,7 +248,7 @@ export function renderOverview(r, base) {
   const groups = SEVERITIES.filter((s) => bySeverity(s).length)
     .map(
       (s) => `<section class="group" id="${s}" aria-labelledby="${s}-h"><h3 class="group__h" id="${s}-h">${GROUP[s]}</h3>
-<ol class="panel ledger">${bySeverity(s).map((f) => `<li class="issue" id="issue-${f.n}">${record(f, `<h4 class="issue__title">${text(f.title)}</h4>${where(f)}`)}</li>`).join("")}</ol></section>`
+<ol class="panel ledger">${bySeverity(s).map((f) => `<li class="issue" id="issue-${f.n}">${record(f, `<h4 class="issue__title">${text(f.title)}</h4>${kindLabel(f) ? `<span class="chip">${esc(kindLabel(f))}</span>` : ""}${where(f)}`)}</li>`).join("")}</ol></section>`
     )
     .join("");
   const counts = SEVERITIES.map((s) => {
@@ -256,6 +263,8 @@ export function renderOverview(r, base) {
   const facts = [
     ["Head commit", `<span class="mono inst">${short(r.headSha)}</span>`],
     ["Files reviewed", `<span class="mono">all ${r.files.length}${r.parts > 1 ? `, in ${r.parts} parts` : ""}</span>`],
+    ...(linesSaved(r) ? [["Lean", `<span class="mono">about −${plural(linesSaved(r), "line")} possible</span>`]] : []),
+    ...(r.assumed_load ? [["Judged for", text(r.assumed_load)]] : []),
     ["Intensity", INTENSITY[r.intensity]],
     ["Lines changed", stats(r.additions, r.deletions)],
     ["Reviewed", when(r.createdAt)],
@@ -283,7 +292,7 @@ ${questions}${looseEnds}${notes.length ? `<div class="panel notes${notes.length 
 }
 
 const noteRow = (f) =>
-  `<tr class="note" id="note-${f.n}"><td colspan="3"><div class="issue">${record(f, `<h2 class="issue__title">${text(f.title)}</h2><span class="chip sev-${f.severity}">${GROUP[f.severity]}</span>`)}</div></td></tr>`;
+  `<tr class="note" id="note-${f.n}"><td colspan="3"><div class="issue">${record(f, `<h2 class="issue__title">${text(f.title)}</h2><span class="chip sev-${f.severity}">${GROUP[f.severity]}</span>${kindLabel(f) ? `<span class="chip">${esc(kindLabel(f))}</span>` : ""}`)}</div></td></tr>`;
 
 function renderFile(f, i, issues) {
   const placed = new Set();

@@ -61,12 +61,13 @@ const issue = (over) => ({
 const ai = {
   summary: "Adds a login constant used by the app.",
   walkthrough: [{ file: "src/b.js", what: "Renames `one` to `uno`." }],
+  assumed_load: "One person running a CLI.",
   strengths: ["Small change"],
   issues: [
-    issue({ severity: "minor", title: "No tests", file: "test/x.js" }),
-    issue({ severity: "critical", title: "XSS", start_line: 2, line: 3, replacement: "const b = 3;\nconst c = escape(x);" }),
+    issue({ severity: "minor", title: "No tests", file: "test/x.js", kind: "lean", lines_saved: 12 }),
+    issue({ severity: "critical", title: "XSS", start_line: 2, line: 3, replacement: "const b = 3;\nconst c = escape(x);", kind: "risk", lines_saved: null }),
     issue({ title: "Across hunks", file: "src/b.js", start_line: 1, line: 10, replacement: "once();" }),
-    issue({ title: "Far away", line: 40, problem: "Returns Promise<void> early." }),
+    issue({ title: "Far away", line: 40, problem: "Returns Promise<void> early.", kind: "bug", lines_saved: 5 }),
   ],
   questions: [{ question: "Why <Spanish> names?", file: "src/b.js", line: 1 }],
   recommendations: ["Add a test for 'login' that checks `a's \"b\"` stays as written"],
@@ -163,6 +164,8 @@ test("full review: collects, asks Claude, writes the Markdown review and the das
 
   assert.equal(sent.model, "claude-opus-5-5");
   assert.equal(sent.output_config.format.type, "json_schema");
+  assert.match(sent.system, /scale: fine for one user, wrong for many[\s\S]*lean: code that shouldn't exist[\s\S]*Every issue needs a concrete case/, "ponytail's checks are in the reviewer's prompt");
+  assert.deepEqual(sent.output_config.format.schema.properties.issues.items.properties.kind.enum, ["bug", "risk", "scale", "test", "speed", "lean", "other"]);
   assert.match(sent.messages[0].content, /<file path="src\/app\.js">\n {4}1 \| const a = 1;/, "full files are sent with line numbers");
   assert.equal(r.contents, undefined, "file contents aren't stored with the review");
   assert.equal(r.commits[0].summary, "Introduces c.", "short SHAs from Claude still match");
@@ -175,6 +178,11 @@ test("full review: collects, asks Claude, writes the Markdown review and the das
   assert.match(body, /📊 \[Dashboard\]\(file:\/\/\/lens\/id\/index\.html\)/);
   assert.match(body, /### Prompt to fix these with an AI agent\n\n````\n[\s\S]*In src\/app\.js around lines 2-3: XSS\. P\. Fix: F\./, "the AI agent prompt covers every issue");
   assert.doesNotMatch(body, /<details>|<sub>/, "the chat has no folded sections");
+  assert.match(body, /\*\*Judged for:\*\* One person running a CLI\./);
+  assert.match(body, /1\. \*\*XSS\*\* · \[`src\/app\.js:2-3`\]\([^)]+\) · Risk\n/, "each issue says what kind it is");
+  assert.match(body, /4\. \*\*No tests\*\* · [^\n]+ · Lean, −12 lines\n/);
+  assert.match(body, /\*\*Lean:\*\* about −12 lines possible\./, "only lean issues count toward lines saved");
+  assert.match(body, /3\. \*\*Far away\*\* · [^\n]+ · Bug\n/, "and only lean issues show a line count");
 
   const all = renderCommit(r, "/r/id", "all");
   assert.ok(!all.includes("<script>alert"), "diff content is escaped");
@@ -187,6 +195,9 @@ test("full review: collects, asks Claude, writes the Markdown review and the das
   assert.match(overview, /href="\/r\/id\/c\/all#note-1"/, "issues link to their note in the diff");
   assert.match(overview, /href="https:\/\/github.com\/o\/r\/blob\/a+\/test\/x\.js"/, "files outside the PR link to GitHub");
   assert.match(overview, /Introduces c\./);
+  assert.match(overview, /<span class="chip">Lean, −12 lines<\/span>/);
+  assert.match(overview, /<dt>Lean<\/dt><dd><span class="mono">about −12 lines possible<\/span>/);
+  assert.match(overview, /<dt>Judged for<\/dt><dd>One person running a CLI\.<\/dd>/);
   assert.match(overview, /How it works<\/h2>[\s\S]*href="\/r\/id\/c\/all#file-1"[\s\S]*Renames <code>one<\/code>/, "the walkthrough links to the file in the diff");
   assert.match(overview, /Questions for the author<\/h2>[\s\S]*Q1[\s\S]*Why &lt;Spanish&gt; names\?/);
   assert.doesNotMatch(overview, /<script/, "the dashboard runs no scripts");

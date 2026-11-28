@@ -9,7 +9,8 @@ In a Claude Code session, type **`/reviewlens`** and ReviewLens will:
    - **Ready to merge?** Yes, with fixes, or no, and why, in a sentence or two.
    - **What it does**, in a sentence or two, and **How it works**, a file-by-file walkthrough in reading order.
    - **Strengths:** what's done well, specifically.
-   - **Issues**, numbered and grouped as Critical (must fix), Important (should fix) and Minor (nice to have). Each says where it is (`file:line`), what's wrong, why it matters and how to fix it.
+   - **Issues**, numbered and grouped as Critical (must fix), Important (should fix) and Minor (nice to have). Each says where it is (`file:line`), what's wrong, why it matters and how to fix it, and what kind of problem it is, using [ponytail](https://github.com/DietrichGebert/ponytail)'s review checks: a bug, a risk (security or data loss), scale (fine for one user, wrong for many), a missing test, speed, or lean (code to delete, reuse, replace with the standard library, merge or split). Lean issues say about how many lines the fix removes, and the review adds them up.
+   - **Judged for:** the load it assumed when judging scale, like one person running a CLI or many users of a web API.
    - **Questions for the author**, each tied to a `file:line`: why a design was chosen, what a case should do.
    - **Your loose ends** for that repository, and which ones this change seems to finish.
    - **Recommendations** beyond the issues.
@@ -100,7 +101,7 @@ Each run reviews only pull requests that are new or have new commits, so a quiet
 | --- | --- |
 | `.claude-plugin/`, `skills/reviewlens/SKILL.md` | The plugin (with its intensity setting), its marketplace entry, and the `/reviewlens` skill, which runs reviews and asks before any action |
 | `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue` and `note` |
-| `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer |
+| `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer and ponytail's review checks |
 | `src/actions.js`, `src/notes.js` | Posting a review or a follow-up issue, and your loose ends |
 | `src/git.js` | The same for local changes, with `git` |
 | `src/claude-code.js`, `src/gh.js` | Claude through Claude Code (`claude -p`), and GitHub through `gh api` |
@@ -115,6 +116,8 @@ Things worth knowing:
 - **Dashboard scripts and fonts:** there are no scripts. The pages are plain HTML and CSS, and their content security policy blocks scripts and every other site. The two fonts, Host Grotesk and Atkinson Hyperlegible Mono, are in `src/fonts` under the SIL Open Font License and built into each page, so opening a dashboard contacts no other site.
 - **Big changes:** every file is reviewed. Each part holds about 400 KB; a file's full text goes with its diff when both fit, and a diff too big for one part is split, with line numbers kept. A file GitHub won't diff (it gives no diff for very big files) is reviewed from its full text. Binary files are listed but have no text to review, and a single line over 400 KB (minified code) is cut short. GitHub's API lists at most 3,000 files and 250 commits per pull request.
 - **Local changes** show up in the dashboard as their commits plus one "Uncommitted changes" entry. Their issues link to the file on disk instead of GitHub.
+
+The reviewer's prompt adapts [superpowers](https://github.com/obra/superpowers) and [ponytail](https://github.com/DietrichGebert/ponytail), both MIT; their licenses are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). They're built into the prompt rather than bundled as skills, because the reviewer runs with no skills or tools of its own.
 
 ReviewLens used to be a GitHub App that answered `/review` comments and posted its review on the PR. That server is in the git history before version 2.0.0.
 
