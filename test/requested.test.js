@@ -38,7 +38,7 @@ test("requested: reviews PRs waiting for you, skips them until new commits arriv
   writeFileSync(calls, "");
   const run = (sha) =>
     execFileSync(process.execPath, [fileURLToPath(new URL("../src/local.js", import.meta.url)), "requested"], {
-      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, DATA_DIR: join(dir, "data"), FAKE_SHA: sha, CLAUDE_CALLS: calls, GH_LOG: join(dir, "gh.log") },
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, DATA_DIR: join(dir, "data"), REVIEWLENS_PORT: "off", FAKE_SHA: sha, CLAUDE_CALLS: calls, GH_LOG: join(dir, "gh.log") },
       encoding: "utf8",
     });
 

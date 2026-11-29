@@ -143,6 +143,8 @@ export async function collectPullRequest(octokit, { owner, repo, pull_number }) 
     base: pr.base.ref,
     head: pr.head.ref,
     headSha: pr.head.sha,
+    state: pr.state,
+    draft: Boolean(pr.draft),
     additions: pr.additions,
     deletions: pr.deletions,
     files: files.map(pickFile),

@@ -23,7 +23,7 @@ const firstLine = (s) => s.split("\n")[0];
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 // Markdown renderers drop anything in model prose that looks like an HTML tag (e.g. Promise<void>), so escape "<".
 const prose = (s) => String(s).replace(/</g, "&lt;");
-const esc = (s) =>
+export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 // Model prose marks code with backticks: show that as code, and give the rest curly quotes and apostrophes.
 const curly = (s) => s.replace(/'(?=(s|t|re|ll|ve|d|m)\b)|(?<=\w)'/g, "’").replace(/'/g, "‘").replace(/"(?=\w)/g, "“").replace(/"/g, "”");
@@ -214,7 +214,7 @@ function page(r, base, { title, description, current, body }) {
 <body><a class="skip" href="#main">Skip to the content</a>
 <header class="bar"><div class="container bar__in"><a class="mark" href="${base}" aria-label="ReviewLens, back to the review">ReviewLens</a>
 <nav class="tabs" aria-label="This review">${tab(base, "Review", "review")}${tab(`${base}/c/all`, "All changes", "all")}</nav>
-${r.url ? `<a class="btn" href="${esc(r.url)}">Open on GitHub</a>` : ""}</div></header>
+${r.actions ? `<a class="btn" href="${base}#act">Approve, merge or comment</a>` : ""}${r.url ? `<a class="btn${r.actions ? " btn--next" : ""}" href="${esc(r.url)}">Open on GitHub</a>` : ""}</div></header>
 ${body}</body></html>`;
 }
 
@@ -289,9 +289,52 @@ export function renderOverview(r, base) {
 <section class="panel verdict" aria-label="Verdict"><div class="verdict__top"><h2 class="verdict__value is-${v}">${READY[v]}</h2><p class="verdict__why">${text(r.verdict.reasoning)}</p></div><dl class="counts">${counts}</dl></section>
 ${walkthrough}<h2 class="section-h">Issues</h2>${groups || `<p class="empty">No issues found in the ${r.files.length} files reviewed.</p>`}
 ${questions}${looseEnds}${notes.length ? `<div class="panel notes${notes.length > 1 ? " notes--two" : ""}">${notes.join("")}</div>` : ""}
-</div><aside class="rail" aria-label="About this pull request"><dl class="panel facts">${facts.map(([k, val]) => `<div><dt>${k}</dt><dd>${val}</dd></div>`).join("")}</dl>
+${r.actions ? actionsPanel(r, issues) : ""}</div><aside class="rail" aria-label="About this pull request"><dl class="panel facts">${facts.map(([k, val]) => `<div><dt>${k}</dt><dd>${val}</dd></div>`).join("")}</dl>
 <section class="panel commits" aria-labelledby="commits-h"><h2 id="commits-h">Commits</h2><ol>${commits}</ol></section></aside></main>`,
   });
+}
+
+// ---------- acting on the pull request ----------
+
+export const EVENT_LABEL = { comment: "Comment", approve: "Approve", "request-changes": "Request changes" };
+export const METHOD_LABEL = { merge: "Create a merge commit", squash: "Squash and merge", rebase: "Rebase and merge" };
+export const STATUS_LABEL = { close: "Close it", reopen: "Reopen it", ready: "Mark it ready for review", draft: "Convert it to a draft" };
+
+// Forms for what a reviewer does on GitHub. Each opens a new tab on the page server that shows exactly what will
+// happen; nothing reaches GitHub until the user confirms there.
+function actionsPanel(r, issues) {
+  const { url, id } = r.actions;
+  const form = (what, title, inner, button, wide = false) =>
+    `<form class="act__form${wide ? " act__form--wide" : ""}" method="post" action="${esc(url)}" target="_blank"><input type="hidden" name="id" value="${esc(id)}"><input type="hidden" name="do" value="${what}"><h3>${title}</h3>${inner}<button class="btn" type="submit">${button}</button></form>`;
+  const choose = (legend, name, labels) =>
+    `<fieldset><legend>${legend}</legend><div class="choices">${Object.entries(labels).map(([value, label], i) => `<label><input type="radio" name="${name}" value="${value}"${i ? "" : " checked"}> ${label}</label>`).join("")}</div></fieldset>`;
+  const pick = (legend) =>
+    `<fieldset><legend>${legend}</legend>${issues.map((f) => `<label><input type="checkbox" name="issues" value="${f.n}"> <span><span class="mono">${f.n}</span> ${text(f.title)}</span></label>`).join("")}</fieldset>`;
+  const write = (name, label, id) => `<div class="field"><label for="${id}">${label}</label><textarea id="${id}" name="${name}" rows="4"></textarea></div>`;
+  // The status changes that applied when this was reviewed; GitHub refuses any that no longer do.
+  const statuses = r.state === "closed" ? ["reopen"] : r.state === "open" ? [r.draft ? "ready" : "draft", "close"] : Object.keys(STATUS_LABEL);
+  const forms = [
+    form("review", "Review", `${choose("Your verdict", "event", EVENT_LABEL)}${write("body", "Your review", "act-body")}${issues.length ? pick("Issues to include: a line comment each when it’s on a changed line, else in the text") : ""}`, "Preview the review", true),
+    r.state !== "closed" && form("merge", "Merge", `${choose("How", "method", METHOD_LABEL)}<label><input type="checkbox" name="delete" value="yes"> Delete the branch afterwards</label>`, "Preview the merge"),
+    form("status", "Status", choose("Change it", "status", Object.fromEntries(statuses.map((s) => [s, STATUS_LABEL[s]]))), "Preview the change"),
+    issues.length && form("issue", "Follow-up issue", `<p class="act__hint">For issues left for later so this can merge on time.</p>${pick("Issues to follow up")}${write("note", "Opening note (optional)", "act-note")}<label><input type="checkbox" name="loose" value="yes" checked> Also note it as a loose end</label>`, "Preview the issue", true),
+  ].filter(Boolean);
+  return `<h2 class="section-h" id="act">Act on this pull request</h2><p class="act__note">Each button opens a new tab that shows exactly what will happen. Nothing reaches GitHub until you confirm there.</p><div class="panel act">${forms.join("")}</div>`;
+}
+
+// The page server's own pages: what an action will do, with the button that does it, and what happened.
+export function actionPage(r, { title, body, act, fields, button }) {
+  const hidden = fields ? [...fields].map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("") : "";
+  const confirm = button
+    ? `<form class="confirm__go" method="post" action="${esc(act)}">${hidden}<input type="hidden" name="confirm" value="yes"><button class="btn btn--go" type="submit">${esc(button)}</button></form><p class="act__note">Nothing has been sent yet. To cancel, close this tab.</p>`
+    : `<p class="act__note">You can close this tab.</p>`;
+  const about = r ? `<p class="byline"><a href="${esc(r.url)}">${esc(repoRef(r))}</a>: ${esc(r.title)}</p>` : "";
+  return standalone(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${CSS}</style></head>
+<body><header class="bar"><div class="container bar__in"><span class="mark">ReviewLens</span></div></header>
+<main id="main" class="container page confirm"><header class="head"><h1>${esc(title)}</h1>${about}</header>${body}${confirm}</main></body></html>`,
+    act
+  );
 }
 
 const noteRow = (f) =>
@@ -356,18 +399,21 @@ ${files.map((f, i) => renderFile(f, i, issues.filter((x) => x.file === f.filenam
 }
 
 // Pages to open from disk: links point at sibling .html files, the fonts are inlined, and a meta content security
-// policy blocks scripts and every other site.
+// policy blocks scripts and every other site. Forms may go to the page server (act); no page sends a referrer, since
+// the server's URLs hold its key.
 const BASE = "reviewlens:";
-const standalone = (html) =>
+const standalone = (html, act) =>
   html
     .replace(/href="reviewlens:(?:\/c\/([\w-]+))?(#[^"]*)?"/g, (_, name = "index", hash = "") => `href="${name}.html${hash}"`)
     .replace(/url\("(\/fonts\/[\w.-]+)"\)/g, (_, path) => `url("data:font/woff2;base64,${ASSETS[path].toString("base64")}")`)
-    .replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:">`);
+    .replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:${act ? `; form-action ${new URL(act).origin}` : ""}"><meta name="referrer" content="no-referrer">`);
 
-// One review's dashboard, as { file name: HTML }.
-export function dashboardFiles(r) {
-  const files = { "index.html": standalone(renderOverview(r, BASE)), "all.html": standalone(renderCommit(r, BASE, "all")) };
-  for (const c of r.commits) files[`${c.sha}.html`] = standalone(renderCommit(r, BASE, c.sha));
+// One review's dashboard, as { file name: HTML }. With act (the page server's address) and the review's id, a pull
+// request's page gets buttons to review, merge, change its status or open a follow-up issue.
+export function dashboardFiles(r, { act, id } = {}) {
+  const view = act && r.number ? { ...r, actions: { url: act, id } } : r;
+  const files = { "index.html": standalone(renderOverview(view, BASE), act), "all.html": standalone(renderCommit(view, BASE, "all"), act) };
+  for (const c of r.commits) files[`${c.sha}.html`] = standalone(renderCommit(view, BASE, c.sha), act);
   return files;
 }
 

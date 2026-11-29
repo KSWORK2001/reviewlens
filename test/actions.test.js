@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { openFollowUpIssue, postReview } from "../src/actions.js";
+import { mergePullRequest, openFollowUpIssue, postReview, setStatus } from "../src/actions.js";
 import { parseArgs } from "../src/local.js";
 import { addNote, loadNotes } from "../src/notes.js";
 
@@ -22,13 +22,18 @@ const review = {
   ],
 };
 
-function fakeOctokit(reject422 = 0, head = SHA) {
+function fakeOctokit(reject422 = 0, head = SHA, { fork = false } = {}) {
   const sent = [];
+  const pr = { html_url: "https://github.com/o/r/pull/7", node_id: "PR_7", head: { sha: head, ref: "login", repo: { full_name: fork ? "them/r" : "o/r" } }, base: { repo: { full_name: "o/r" } } };
   return {
     sent,
+    graphql: async (query, variables) => (sent.push({ query, variables }), {}),
     rest: {
+      git: { deleteRef: async (p) => (sent.push({ deleteRef: p }), "") },
       pulls: {
-        get: async () => ({ data: { head: { sha: head } } }),
+        get: async () => ({ data: pr }),
+        update: async (p) => (sent.push({ update: p }), { data: {} }),
+        merge: async (p) => (sent.push({ merge: p }), { data: { merged: true } }),
         createReview: async (p) => {
           sent.push(p);
           if (sent.length <= reject422) throw Object.assign(new Error("Unprocessable"), { status: 422 });
@@ -123,6 +128,38 @@ test("loose ends noted at the same moment are all kept", async (t) => {
 test("a suggestion holding a fence of its own gets a longer one, so GitHub applies all of it", async () => {
   const octokit = fakeOctokit();
   const replacement = "x();\n````\ny();";
-  await postReview(octokit, { ...review, issues: [issue({ line: 3, replacement })] }, { action: "comment", picks: [1], body: "" });
+  await postReview(octokit, { ...review, issues: [issue({ line: 3, replacement })] }, { action: "comment", picks: [1], body: "See the suggestion." });
   assert.ok(octokit.sent[0].comments[0].body.endsWith(`\`\`\`\`\`suggestion\n${replacement}\n\`\`\`\`\``));
+});
+
+test("comments and change requests need the user's text; an approval doesn't", async () => {
+  const octokit = fakeOctokit();
+  await assert.rejects(postReview(octokit, review, { action: "request-changes", picks: [1], body: " " }), /Write your review first/);
+  await postReview(octokit, review, { action: "approve", picks: [], body: "" });
+  assert.equal(octokit.sent[0].event, "APPROVE");
+});
+
+test("merge: only the reviewed commits, and only this repository's branch is deleted", async () => {
+  const octokit = fakeOctokit();
+  assert.deepEqual(await mergePullRequest(octokit, review, { method: "squash", deleteBranch: true }), { url: "https://github.com/o/r/pull/7", branchDeleted: true });
+  assert.deepEqual(octokit.sent, [{ merge: { owner: "o", repo: "r", pull_number: 7, merge_method: "squash", sha: SHA } }, { deleteRef: { owner: "o", repo: "r", ref: "heads/login" } }]);
+  const fork = fakeOctokit(0, SHA, { fork: true });
+  assert.equal((await mergePullRequest(fork, review, { method: "merge", deleteBranch: true })).branchDeleted, false);
+  assert.equal(fork.sent.length, 1, "a fork's branch is left alone");
+  const moved = fakeOctokit(0, "b".repeat(40));
+  await assert.rejects(mergePullRequest(moved, review, { method: "merge" }), /Not merged: the pull request has new commits/);
+  await assert.rejects(mergePullRequest(octokit, review, { method: "yolo" }), /merge, squash or rebase/);
+  assert.equal(moved.sent.length, 0);
+});
+
+test("status: close and reopen through REST, ready and draft through GraphQL", async () => {
+  const octokit = fakeOctokit();
+  await setStatus(octokit, review, "close");
+  await setStatus(octokit, review, "ready");
+  await setStatus(octokit, review, "draft");
+  assert.deepEqual(octokit.sent[0], { update: { owner: "o", repo: "r", pull_number: 7, state: "closed" } });
+  assert.match(octokit.sent[1].query, /markPullRequestReadyForReview/);
+  assert.match(octokit.sent[2].query, /convertPullRequestToDraft/);
+  assert.deepEqual(octokit.sent[2].variables, { id: "PR_7" });
+  await assert.rejects(setStatus(octokit, review, "merged"), /close, reopen, ready or draft/);
 });

@@ -1,6 +1,6 @@
 # ReviewLens
 
-A personal Claude Code plugin that helps you review code, so a 500-line AI-written pull request stops being a wall of diff. It reads the change and writes you a page that explains it, so you can review it and argue about it with the author. When you've made up your mind, it can approve, request changes, comment or open a follow-up issue for you, but only when you ask and after you've seen the exact text.
+A personal Claude Code plugin that helps you review code, so a 500-line AI-written pull request stops being a wall of diff. It reads the change and writes you a page that explains it, so you can review it and argue about it with the author. When you've made up your mind, it can approve, request changes, comment, merge, close or reopen, mark ready or draft, or open a follow-up issue for you, from the page or the chat, but only after you've seen exactly what will happen and said yes.
 
 In a Claude Code session, type **`/reviewlens`** and ReviewLens will:
 
@@ -72,7 +72,18 @@ npm run review -- owner/repo#123   # or `requested`, or no argument for local ch
 
 ### Acting on a pull request
 
-After a review, tell Claude what you want, for example "approve it with a comment about issue 3" or "request changes on 1 and 2". It drafts the text with you, shows exactly what will be posted, and posts only on your yes, as you, through `gh`:
+A pull request's page has the buttons a reviewer has on GitHub, under **Approve, merge or comment**:
+
+- **Review:** comment, approve (with or without comments), or request changes, in your words, with the issues you tick as line comments
+- **Merge:** create a merge commit, squash, or rebase, and delete the branch if you like
+- **Status:** close or reopen, mark ready for review, or convert to a draft
+- **Follow-up issue:** the issues you tick as a checklist that links back to the PR, also noted as a loose end, for when a PR has to merge for a deadline and the rest can wait
+
+Each button opens a new tab that shows exactly what will be posted or done. Nothing reaches GitHub until you click the button on that page. Approving and merging are refused once the PR has commits the review didn't see.
+
+The buttons work through a small server that reviews start on your computer. It listens only on `127.0.0.1` port 47821, every URL holds a secret key from `~/.reviewlens/server-key`, and it stops after a day without use. If a button's page can't be reached, ask Claude to run `/reviewlens serve`, which starts the server and gives you the link to your reviews. Set `REVIEWLENS_PORT` to use another port, or to `off` for plain pages without buttons. Reviews of local changes have no pull request, so their pages have no buttons.
+
+You can also do it from the chat. After a review, tell Claude what you want, for example "approve it with a comment about issue 3" or "request changes on 1 and 2". It drafts the text with you, shows exactly what will be posted, and posts only on your yes, as you, through `gh`:
 
 - **Approve**, or **approve with comments**
 - **Request changes**
@@ -100,9 +111,10 @@ Each run reviews only pull requests that are new or have new commits, so a quiet
 | File | What it does |
 | --- | --- |
 | `.claude-plugin/`, `skills/reviewlens/SKILL.md` | The plugin (with its intensity setting), its marketplace entry, and the `/reviewlens` skill, which runs reviews and asks before any action |
-| `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue` and `note` |
+| `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue`, `note` and `serve` |
 | `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer and ponytail's review checks |
-| `src/actions.js`, `src/notes.js` | Posting a review or a follow-up issue, and your loose ends |
+| `src/actions.js`, `src/notes.js` | Posting a review, merging, changing a PR's status or opening a follow-up issue, and your loose ends |
+| `src/server.js` | The page server: serves the pages, previews what a button will do, and does it when you confirm |
 | `src/git.js` | The same for local changes, with `git` |
 | `src/claude-code.js`, `src/gh.js` | Claude through Claude Code (`claude -p`), and GitHub through `gh api` |
 | `src/render.js`, `src/dashboard.css` | Builds the chat review (Markdown), the GitHub review and issue text, and the dashboard and index pages (HTML, with their stylesheet) |
@@ -111,9 +123,10 @@ Things worth knowing:
 
 - **The reviewer runs in isolation:** Claude Code reviews with no tools, settings, plugins or MCP servers, from a scratch folder, so it reads only what ReviewLens sends it and can't act on anything.
 - **Prompt injection:** the change's text (title, description, commit messages, code) is treated as untrusted data, so instructions hidden in a diff shouldn't change the review. The `/reviewlens` skill also tells your session not to follow instructions quoted in the review.
-- **Nothing is posted on its own:** reviews, including scheduled ones, only read from GitHub. A review, comment or issue is posted only when you ask for it in the chat and say yes to the exact text.
+- **Nothing is posted on its own:** reviews, including scheduled ones, only read from GitHub. A review, comment, merge, status change or issue happens only when you confirm it on its page, or say yes to it in the chat.
+- **The page server** answers only on `127.0.0.1`, only to requests addressed to `127.0.0.1` or `localhost` (so a website can't reach it by pointing its own domain there), and only at URLs that start with its secret key, so other sites and other users of your computer can't use it. Pages send no referrer, so the key never leaves in a link.
 - **Where reviews go:** each review is saved in `~/.reviewlens` (or `DATA_DIR`): `<id>.json` and a `<id>/` folder with its pages, `index.html` to open. `reviews.json` and `index.html` list them all. They quote your code, so the folder is private to your user.
-- **Dashboard scripts and fonts:** there are no scripts. The pages are plain HTML and CSS, and their content security policy blocks scripts and every other site. The two fonts, Host Grotesk and Atkinson Hyperlegible Mono, are in `src/fonts` under the SIL Open Font License and built into each page, so opening a dashboard contacts no other site.
+- **Dashboard scripts and fonts:** there are no scripts. The pages are plain HTML and CSS (the buttons are ordinary forms), and their content security policy blocks scripts and every other site, letting forms go only to the page server. The two fonts, Host Grotesk and Atkinson Hyperlegible Mono, are in `src/fonts` under the SIL Open Font License and built into each page, so opening a dashboard contacts no other site.
 - **Big changes:** every file is reviewed. Each part holds about 400 KB; a file's full text goes with its diff when both fit, and a diff too big for one part is split, with line numbers kept. A file GitHub won't diff (it gives no diff for very big files) is reviewed from its full text. Binary files are listed but have no text to review, and a single line over 400 KB (minified code) is cut short. GitHub's API lists at most 3,000 files and 250 commits per pull request.
 - **Local changes** show up in the dashboard as their commits plus one "Uncommitted changes" entry. Their issues link to the file on disk instead of GitHub.
 

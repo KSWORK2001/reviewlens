@@ -10,26 +10,31 @@
 //   node src/local.js note add [--repo owner/repo]                                     the loose end on stdin
 //   node src/local.js note list [--repo owner/repo]
 //   node src/local.js note done <ID> [<ID>…]                                            deletes them
+//   node src/local.js serve              start the page server (reviews start it too) and print the link to every review
 // Reviews go to ~/.reviewlens (or DATA_DIR): <id>/index.html is each one's dashboard, index.html lists them all.
-import { execFile, execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+// The page server, on 127.0.0.1 port 47821 (or REVIEWLENS_PORT; "off" turns it off), serves them with working buttons.
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { text as readStdin } from "node:stream/consumers";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { collectPullRequest, INTENSITIES, reviewChanges } from "./review.js";
 import { collectLocalChanges, repoName } from "./git.js";
 import { dashboardFiles, indexEntry, renderIndex, reviewMarkdown } from "./render.js";
 import { ghOctokit } from "./gh.js";
 import { openFollowUpIssue, postReview } from "./actions.js";
 import { addNote, loadNotes, removeNotes } from "./notes.js";
+import { reviewServer } from "./server.js";
 
 const DIR = process.env.DATA_DIR ?? join(homedir(), ".reviewlens");
 const INDEX = join(DIR, "reviews.json");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const href = (...parts) => pathToFileURL(join(DIR, ...parts)).href;
 const gh = (...args) => execFileSync("gh", args, { encoding: "utf8", maxBuffer: 1 << 26 });
+const PORT = process.env.REVIEWLENS_PORT ?? "47821";
+const SERVER = PORT === "off" ? null : `http://127.0.0.1:${PORT}`;
 
 // A pull request as { owner, repo, pull_number }, or null when the argument isn't one.
 export function parsePullRequest(arg, currentRepo) {
@@ -61,16 +66,68 @@ export function parseArgs(argv) {
 
 const loadIndex = () => readFile(INDEX, "utf8").then(JSON.parse, (err) => (err.code === "ENOENT" ? [] : Promise.reject(err)));
 
+// The secret every page server URL starts with, made on first use.
+async function serverKey() {
+  const file = join(DIR, "server-key");
+  const key = await readFile(file, "utf8").catch((err) => (err.code === "ENOENT" ? null : Promise.reject(err)));
+  if (key) return key.trim();
+  await mkdir(DIR, { recursive: true, mode: 0o700 });
+  // wx: when two runs make one at once, the first one's wins.
+  await writeFile(file, randomBytes(24).toString("hex"), { mode: 0o600, flag: "wx" }).catch((err) => (err.code === "EEXIST" ? null : Promise.reject(err)));
+  return (await readFile(file, "utf8")).trim();
+}
+
+const serverUp = () => fetch(`${SERVER}/ping`, { signal: AbortSignal.timeout(1000) }).then(async (res) => (await res.text()) === "ReviewLens", () => false);
+
+// Starts the page server in the background unless it's already running. It stops after a day without use.
+// shortcut: one server per port serves one DATA_DIR; runs with another DATA_DIR need their own REVIEWLENS_PORT.
+async function ensureServer() {
+  if (await serverUp()) return true;
+  spawn(process.execPath, [fileURLToPath(import.meta.url), "serve", "--foreground"], { detached: true, stdio: "ignore" }).unref();
+  for (let i = 0; i < 30; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (await serverUp()) return true;
+  }
+  console.error(`ReviewLens couldn't start its page server on port ${PORT}, so the buttons on review pages won't work. If another app uses that port, set REVIEWLENS_PORT to a free one.`);
+  return false;
+}
+
+// Where pages are: on the page server, which this starts, or on disk when it can't run. act is where page buttons
+// send to; link() is a page's URL.
+async function pages() {
+  if (!SERVER) return { act: null, link: href };
+  const key = await serverKey();
+  const served = (...parts) => `${SERVER}/${key}/${parts.join("/")}`;
+  return { act: served("act"), link: (await ensureServer()) ? served : href };
+}
+
+async function serve([mode]) {
+  if (!SERVER) throw new Error("The page server is off: REVIEWLENS_PORT is set to off.");
+  const key = await serverKey();
+  if (mode !== "--foreground") {
+    if (!(await ensureServer())) return void (process.exitCode = 1);
+    return console.log(`Your reviews, with working buttons: ${SERVER}/${key}/index.html`);
+  }
+  const server = reviewServer({ dir: DIR, key, octokit: ghOctokit() });
+  let idle;
+  const wait = () => {
+    clearTimeout(idle);
+    idle = setTimeout(() => process.exit(0), 24 * 60 * 60 * 1000); // a review starts it again
+  };
+  server.on("request", wait);
+  server.listen(Number(PORT), "127.0.0.1", wait);
+}
+
 // Saves the review and its dashboard, and puts it at the top of the index page. Returns its dashboard's URL.
-async function save(r, id) {
+async function save(r, id, web) {
   await mkdir(join(DIR, id), { recursive: true, mode: 0o700 }); // reviews quote private code
   await writeFile(join(DIR, `${id}.json`), JSON.stringify(r));
-  for (const [name, html] of Object.entries(dashboardFiles(r))) await writeFile(join(DIR, id, name), html);
+  for (const [name, html] of Object.entries(dashboardFiles(r, { act: web.act, id }))) await writeFile(join(DIR, id, name), html);
   // shortcut: read-modify-write, so two runs finishing at the same moment can drop one entry; lock the file if that happens.
   const entries = [indexEntry(r, id), ...(await loadIndex())];
   await writeFile(INDEX, JSON.stringify(entries, null, 1));
   await writeFile(join(DIR, "index.html"), renderIndex(entries));
-  return href(id, "index.html");
+  return web.link(id, "index.html");
 }
 
 const notesFor = async (repo) => (await loadNotes(DIR)).filter((n) => n.repo === repo);
@@ -82,7 +139,7 @@ async function reviewOne(arg, { intensity }) {
   console.error(`Reviewing ${changes.files.length} changed files with Claude Code, ${intensity} intensity. A big change takes a few minutes…`);
   const r = await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${changes.owner}/${changes.repo}`) });
   const id = randomUUID();
-  const page = await save(r, id);
+  const page = await save(r, id, await pages());
   console.log(reviewMarkdown(r, page));
   console.log(`\nReview ID: ${id}`);
   if (process.platform === "darwin") execFile("open", [page], () => {}); // best effort: the link is printed either way
@@ -93,6 +150,7 @@ async function reviewRequested({ intensity }) {
   const prs = JSON.parse(gh("search", "prs", "--review-requested=@me", "--state=open", "--json", "number,repository,url", "--limit", "1000"));
   const seen = new Set((await loadIndex()).map((e) => `${e.key}@${e.headSha}`));
   const octokit = ghOctokit();
+  const web = await pages();
   let failed = 0;
   for (const p of prs) {
     const [owner, repo] = p.repository.nameWithOwner.split("/");
@@ -108,7 +166,7 @@ async function reviewRequested({ intensity }) {
       const r = await reviewChanges(await collectPullRequest(octokit, target), { intensity, looseEnds: await notesFor(`${owner}/${repo}`) });
       const id = randomUUID();
       const done = r.looseEndsDone.length ? `, finishes loose ends ${r.looseEndsDone.map((n) => `#${n.id}`).join(" ")}` : "";
-      console.log(`- ${key} "${r.title}": ${r.verdict.ready.replace("_", " ")}, ${r.issues.length} issues, ${r.questions.length} questions${done} → ${await save(r, id)} (review ID ${id})`);
+      console.log(`- ${key} "${r.title}": ${r.verdict.ready.replace("_", " ")}, ${r.issues.length} issues, ${r.questions.length} questions${done} → ${await save(r, id, web)} (review ID ${id})`);
     } catch (err) {
       failed++;
       console.log(`- ${key}: couldn't review it: ${err.message}`);
@@ -117,7 +175,7 @@ async function reviewRequested({ intensity }) {
   if (!prs.length) console.log("No open pull requests are waiting for your review.");
   await mkdir(DIR, { recursive: true, mode: 0o700 });
   await writeFile(join(DIR, "index.html"), renderIndex(await loadIndex())); // so the link works before the first review
-  console.log(`\nAll reviews: ${href("index.html")}`);
+  console.log(`\nAll reviews: ${web.link("index.html")}`);
   if (failed) process.exitCode = 1;
 }
 
@@ -160,7 +218,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const opts = parseArgs(process.argv.slice(2));
     const [command, ...rest] = opts.rest;
-    const commands = { requested: () => reviewRequested(opts), act: () => act(rest, opts), issue: () => issue(rest, opts), note: () => note(rest, opts) };
+    const commands = { requested: () => reviewRequested(opts), act: () => act(rest, opts), issue: () => issue(rest, opts), note: () => note(rest, opts), serve: () => serve(rest) };
     await (Object.hasOwn(commands, command ?? "") ? commands[command] : () => reviewOne(command, opts))();
   } catch (err) {
     console.error(`ReviewLens: ${err.stderr?.toString().trim() || err.message}`);

@@ -1,5 +1,5 @@
 // Stands in for Octokit by calling the GitHub CLI (`gh api`) on its own login, so the plugin needs no npm install.
-// It covers only the calls ReviewLens makes. The two writes (a review, an issue) run only when the user asks for them.
+// It covers only the calls ReviewLens makes. The writes (a review, a merge, a status change, an issue) run only when the user asks.
 import { execFile } from "node:child_process";
 
 export function ghOctokit({ run = execFile } = {}) {
@@ -16,10 +16,12 @@ export function ghOctokit({ run = execFile } = {}) {
       child.stdin?.end(input === undefined ? "" : JSON.stringify(input));
     });
   const json = async (args, input) => ({ data: JSON.parse(await api(args, input)) });
-  const post = (path, body) => json(["-X", "POST", path, "--input", "-"], body);
+  const send = (method, path, body) => json(["-X", method, path, "--input", "-"], body);
+  const post = (path, body) => send("POST", path, body);
   const pull = ({ owner, repo, pull_number }) => `repos/${owner}/${repo}/pulls/${pull_number}`;
   const path = (p) => p.split("/").map(encodeURIComponent).join("/");
   return {
+    graphql: async (query, variables) => (await json(["graphql", "--input", "-"], { query, variables })).data.data,
     // --slurp gathers every page into one array of pages.
     paginate: async (endpoint, params) => JSON.parse(await api(["--paginate", "--slurp", `${endpoint(params)}?per_page=100`])).flat(),
     rest: {
@@ -28,6 +30,12 @@ export function ghOctokit({ run = execFile } = {}) {
         listFiles: (p) => `${pull(p)}/files`,
         listCommits: (p) => `${pull(p)}/commits`,
         createReview: ({ owner, repo, pull_number, ...body }) => post(`${pull({ owner, repo, pull_number })}/reviews`, body),
+        update: ({ owner, repo, pull_number, ...body }) => send("PATCH", pull({ owner, repo, pull_number }), body),
+        merge: ({ owner, repo, pull_number, ...body }) => send("PUT", `${pull({ owner, repo, pull_number })}/merge`, body),
+      },
+      git: {
+        // GitHub answers 204 with no body.
+        deleteRef: ({ owner, repo, ref }) => api(["-X", "DELETE", `repos/${owner}/${repo}/git/refs/${path(ref)}`]),
       },
       issues: {
         create: ({ owner, repo, ...body }) => post(`repos/${owner}/${repo}/issues`, body),
