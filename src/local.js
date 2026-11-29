@@ -147,7 +147,9 @@ async function reviewOne(arg, { intensity }) {
 
 // Every open pull request waiting for your review, one at a time; ones already reviewed at their current head are skipped.
 async function reviewRequested({ intensity }) {
+  // shortcut: GitHub search returns at most 1,000 results, so past that some PRs wait; split the search by repo if that happens.
   const prs = JSON.parse(gh("search", "prs", "--review-requested=@me", "--state=open", "--json", "number,repository,url", "--limit", "1000"));
+  if (prs.length === 1000) console.log("Note: GitHub returns at most 1,000 search results, so some pull requests waiting for you weren't looked at.");
   const seen = new Set((await loadIndex()).map((e) => `${e.key}@${e.headSha}`));
   const octokit = ghOctokit();
   const web = await pages();

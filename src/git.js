@@ -1,7 +1,7 @@
 // Collects local changes with git, in the same shape as collectPullRequest, so a branch or an uncommitted change
 // can be reviewed before it has a pull request.
 import { execFileSync } from "node:child_process";
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 const git = (cwd, ...args) =>
@@ -126,14 +126,19 @@ export function collectLocalChanges(cwd, base) {
   const contents = {};
   for (const f of files) {
     if (f.status === "removed") continue;
+    // A symlink's diff already shows where it points; following it could send files from outside the repo. So the
+    // file is opened without following one (that fails on a symlink) and read through what was opened, with no second
+    // lookup of the path for a swapped-in link to win. shortcut: Windows has no O_NOFOLLOW, so there a link is followed.
+    let fd;
     try {
-      const file = join(root, f.filename);
-      // A symlink's diff already shows where it points; following it could send files from outside the repo.
-      if (lstatSync(file).isSymbolicLink()) continue;
-      const text = readFileSync(file, "utf8");
+      fd = openSync(join(root, f.filename), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      if (!fstatSync(fd).isFile()) continue;
+      const text = readFileSync(fd, "utf8");
       if (!text.includes("\0")) contents[f.filename] = text; // binary files have no text to review
     } catch {
-      // A file removed since: the diff still covers it.
+      // A symlink, or a file removed since: the diff still covers it.
+    } finally {
+      if (fd !== undefined) closeSync(fd);
     }
   }
   const [owner, repo] = repoName(root).split("/");

@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reviewChanges } from "../src/review.js";
 import { dashboardFiles, renderIndex } from "../src/render.js";
 import { reviewServer } from "../src/server.js";
+import { loadNotes } from "../src/notes.js";
 
 const SHA = "a".repeat(40);
 const ID = "0b9e4a52-1c3d-4e5f-8a6b-7c8d9e0f1a2b";
@@ -113,7 +114,7 @@ test("page server: serves pages behind its key, previews each action, and acts o
   const followUp = await call(port, "POST", `/${KEY}/act`, { body: form({ id: ID, do: "issue", issues: "2", note: "Merging for Friday.", loose: "yes", confirm: "yes" }) });
   assert.match(followUp.text, /Opened the follow-up issue and noted it as loose end #1\./);
   assert.equal(github.sent.at(-1).title, "Follow-ups from #7: Add login");
-  assert.match(JSON.parse(readFileSync(join(dir, "loose-ends.json"), "utf8"))[0].text, /^Follow-ups from #7 \(Add login\) are in https:\/\/github\.com\/o\/r\/issues\/8: issues 2/);
+  assert.match((await loadNotes(dir))[0].text, /^Follow-ups from #7 \(Add login\) are in https:\/\/github\.com\/o\/r\/issues\/8: issues 2/);
 });
 
 test("pages without the page server, and local reviews, have no buttons", async () => {

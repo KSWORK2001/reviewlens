@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mergePullRequest, openFollowUpIssue, postReview, setStatus } from "../src/actions.js";
 import { parseArgs } from "../src/local.js";
-import { addNote, loadNotes } from "../src/notes.js";
+import { addNote, loadNotes, removeNotes } from "../src/notes.js";
 
 const SHA = "a".repeat(40);
 const issue = (over) => ({ severity: "important", title: "T", file: "src/app.js", start_line: null, line: null, problem: "P.", impact: "I.", fix: "F.", replacement: "", ...over });
@@ -122,7 +122,12 @@ test("loose ends noted at the same moment are all kept", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "reviewlens-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   await Promise.all([1, 2, 3, 4, 5].map((i) => addNote(dir, "o/r", `note ${i}`)));
-  assert.deepEqual((await loadNotes(dir)).map((n) => n.id).sort(), [1, 2, 3, 4, 5]);
+  assert.deepEqual((await loadNotes(dir)).map((n) => n.id), [1, 2, 3, 4, 5]);
+  // Finishing some while adding others keeps every note that wasn't finished.
+  const kept = (await loadNotes(dir)).filter((n) => [1, 3].includes(n.id)).map((n) => n.text);
+  await Promise.all([removeNotes(dir, [2, 4]), addNote(dir, "o/r", "note 6"), removeNotes(dir, [5]), addNote(dir, "o/r", "note 7")]);
+  assert.deepEqual((await loadNotes(dir)).map((n) => n.text).sort(), [...kept, "note 6", "note 7"].sort());
+  assert.deepEqual(readdirSync(join(dir, "loose-ends")).filter((name) => name.startsWith(".")), [], "no drafts left behind");
 });
 
 test("a suggestion holding a fence of its own gets a longer one, so GitHub applies all of it", async () => {

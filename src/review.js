@@ -204,7 +204,7 @@ Merging ${pr.head} into ${pr.base}
 <description>
 ${clip(pr.body || "(none)", 20_000)}
 </description>
-${pr.looseEnds?.length ? `\n<loose_ends>\n${pr.looseEnds.map((n) => `#${n.id} (noted ${n.createdAt.slice(0, 10)}): ${n.text}`).join("\n")}\n</loose_ends>\n` : ""}`;
+${pr.looseEnds?.length ? `\n<loose_ends>\n${clip(pr.looseEnds.map((n) => `#${n.id} (noted ${n.createdAt.slice(0, 10)}): ${n.text}`).join("\n"), 20_000)}\n</loose_ends>\n` : ""}`;
 
 // The change as one or more prompts under BUDGET each, so every file is reviewed however big the change is.
 // Each file's diff stays with its full new version when both fit; a diff too big for one prompt is split into pieces.

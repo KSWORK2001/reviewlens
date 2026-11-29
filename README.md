@@ -94,7 +94,7 @@ Each issue you pick that's on a changed line becomes a line comment, with a one-
 
 ### Loose ends
 
-Tell Claude "ReviewLens, note that Tristin said we'd add retries later" and it remembers it for that repository. "What loose ends do I have?" lists them, and "that one's done" deletes it. Every review of that repository lists your loose ends on its page and says which ones the change seems to finish; Claude asks before deleting those. Loose ends stay on your computer, in `~/.reviewlens/loose-ends.json`.
+Tell Claude "ReviewLens, note that Tristin said we'd add retries later" and it remembers it for that repository. "What loose ends do I have?" lists them, and "that one's done" deletes it. Every review of that repository lists your loose ends on its page and says which ones the change seems to finish; Claude asks before deleting those. Loose ends stay on your computer, one file each in `~/.reviewlens/loose-ends/`.
 
 ### Reviews of PRs waiting for you, on a schedule
 
