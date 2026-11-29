@@ -5,14 +5,16 @@ import { execFile } from "node:child_process";
 export function ghOctokit({ run = execFile } = {}) {
   const api = (args, input) =>
     new Promise((resolve, reject) => {
+      let unread; // EPIPE when gh exits before reading the whole request body
       const child = run("gh", ["api", ...args], { maxBuffer: 1 << 30 }, (err, stdout, stderr) => {
+        if (!err && unread) return reject(new Error(`gh api stopped before reading the whole request: ${unread.message}`));
         if (!err) return resolve(stdout);
         const e = new Error(err.code === "ENOENT" ? "The GitHub CLI isn't installed: `gh` isn't on your PATH." : `gh api: ${String(stderr || err.message).trim().slice(0, 300)}`);
         // postReview looks at the HTTP status to tell a rejected line comment from other failures.
         e.status = Number(/HTTP (\d{3})/.exec(stderr)?.[1]) || undefined;
         reject(e);
       });
-      child.stdin?.on("error", () => {}); // EPIPE when gh exits early; the callback reports why
+      child.stdin?.on("error", (e) => (unread = e));
       child.stdin?.end(input === undefined ? "" : JSON.stringify(input));
     });
   const json = async (args, input) => ({ data: JSON.parse(await api(args, input)) });

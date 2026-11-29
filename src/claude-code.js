@@ -20,7 +20,12 @@ function ask({ model, system, messages, output_config }, bin, run) {
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
     child.on("error", (e) => reject(e.code === "ENOENT" ? new Error("Claude Code isn't installed: `claude` isn't on your PATH.") : e));
+    // EPIPE when claude exits before reading the whole prompt. Kept for "close": a review of part of the prompt
+    // isn't the review asked for, even when claude exits 0.
+    let unread;
+    child.stdin.on("error", (e) => (unread = e));
     child.on("close", (code) => {
+      if (unread) return reject(new Error(`Claude Code stopped (exit ${code}) before reading the whole prompt: ${(err || unread.message).trim().slice(0, 300)}`));
       let r;
       try { r = JSON.parse(out); } catch { return reject(new Error(`Claude Code stopped (exit ${code}): ${(err || out).trim().slice(0, 300)}`)); }
       if (r.is_error) return reject(new Error(`Claude Code: ${r.result || r.subtype}`));
@@ -30,7 +35,6 @@ function ask({ model, system, messages, output_config }, bin, run) {
       const text = r.structured_output ? JSON.stringify(r.structured_output) : r.result;
       resolve({ stop_reason: r.stop_reason === "refusal" ? "refusal" : "end_turn", content: [{ type: "text", text }] });
     });
-    child.stdin.on("error", () => {}); // EPIPE when claude exits early; "close" reports why
     child.stdin.end(messages.map((m) => m.content).join("\n\n"));
   });
 }

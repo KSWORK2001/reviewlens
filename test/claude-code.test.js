@@ -42,3 +42,16 @@ test("Claude Code client: errors and refusals reach askClaude", async () => {
   await assert.rejects(askClaude("x", claudeCodeClient(fakeClaude({ is_error: false, stop_reason: "refusal", result: "" }))), /declined/);
   await assert.rejects(askClaude("x", claudeCodeClient(fakeClaude({ is_error: false, result: "Sorry, ran out of room" }))), /without a structured review: Sorry/);
 });
+
+test("Claude Code client: a prompt claude stopped reading is an error, even when it exits 0", async () => {
+  const run = () => {
+    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+    setImmediate(() => {
+      child.stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+      child.stdout.end(JSON.stringify({ type: "result", is_error: false, result: "", structured_output: { summary: "ok", issues: [] } }));
+      child.emit("close", 0);
+    });
+    return child;
+  };
+  await assert.rejects(askClaude("the pull request", claudeCodeClient({ run })), /stopped \(exit 0\) before reading the whole prompt: write EPIPE/);
+});

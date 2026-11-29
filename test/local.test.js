@@ -46,6 +46,16 @@ test("gh stand-in: pages are joined, files come raw, errors say what gh said", a
   const err = await gh.rest.pulls.get({ ...pr, pull_number: 404 }).catch((e) => e);
   assert.match(err.message, /gh api: gh: Not Found \(HTTP 404\)/);
   assert.equal(err.status, 404, "postReview's line-comment fallback needs the HTTP status");
+
+  // gh exiting 0 without reading the whole request isn't a success.
+  const early = ghOctokit({
+    run: (bin, args, opts, done) => {
+      const stdin = new PassThrough();
+      setImmediate(() => (stdin.emit("error", new Error("write EPIPE")), done(null, "{}", "")));
+      return { stdin };
+    },
+  });
+  await assert.rejects(early.rest.issues.create({ owner: "o", repo: "r", title: "t" }), /gh api stopped before reading the whole request: write EPIPE/);
 });
 
 const ai = {
