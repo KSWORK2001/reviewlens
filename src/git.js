@@ -1,7 +1,7 @@
 // Collects local changes with git, in the same shape as collectPullRequest, so a branch or an uncommitted change
 // can be reviewed before it has a pull request.
 import { execFileSync } from "node:child_process";
-import { closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 const git = (cwd, ...args) =>
@@ -127,16 +127,17 @@ export function collectLocalChanges(cwd, base) {
   for (const f of files) {
     if (f.status === "removed") continue;
     // A symlink's diff already shows where it points; following it could send files from outside the repo. So only a
-    // regular file is opened, and only if what got opened is that same file: a link swapped in between the check and
-    // the open opens some other file, which is skipped. The read goes through what was opened. Works on every OS.
+    // regular file is read, and only if what got opened is that same file, read through what was opened. The open
+    // doesn't follow a symlink (where the OS can refuse to) and doesn't wait (a FIFO swapped in would block it), and
+    // anything swapped in between the check and the open is some other file, which is skipped.
     let fd;
     try {
       const file = join(root, f.filename);
       const checked = lstatSync(file, { bigint: true });
       if (!checked.isFile()) continue;
-      fd = openSync(file, "r");
+      fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
       const opened = fstatSync(fd, { bigint: true });
-      if (opened.ino !== checked.ino || opened.dev !== checked.dev) continue;
+      if (!opened.isFile() || opened.ino !== checked.ino || opened.dev !== checked.dev) continue;
       const text = readFileSync(fd, "utf8");
       if (!text.includes("\0")) contents[f.filename] = text; // binary files have no text to review
     } catch {
