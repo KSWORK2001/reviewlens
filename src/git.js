@@ -1,7 +1,7 @@
 // Collects local changes with git, in the same shape as collectPullRequest, so a branch or an uncommitted change
 // can be reviewed before it has a pull request.
 import { execFileSync } from "node:child_process";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 const git = (cwd, ...args) =>
@@ -126,17 +126,17 @@ export function collectLocalChanges(cwd, base) {
   const contents = {};
   for (const f of files) {
     if (f.status === "removed") continue;
-    // A symlink's diff already shows where it points; following it could send files from outside the repo. So the
-    // file is opened without following one (that fails on a symlink) and read through what was opened, with no second
-    // lookup of the path for a swapped-in link to win.
-    // shortcut: Windows has no O_NOFOLLOW, so there symlinks are skipped by a check first, which a link swapped in
-    // between the check and the open could still get past.
+    // A symlink's diff already shows where it points; following it could send files from outside the repo. So only a
+    // regular file is opened, and only if what got opened is that same file: a link swapped in between the check and
+    // the open opens some other file, which is skipped. The read goes through what was opened. Works on every OS.
     let fd;
     try {
       const file = join(root, f.filename);
-      if (constants.O_NOFOLLOW === undefined && lstatSync(file).isSymbolicLink()) continue;
-      fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-      if (!fstatSync(fd).isFile()) continue;
+      const checked = lstatSync(file, { bigint: true });
+      if (!checked.isFile()) continue;
+      fd = openSync(file, "r");
+      const opened = fstatSync(fd, { bigint: true });
+      if (opened.ino !== checked.ino || opened.dev !== checked.dev) continue;
       const text = readFileSync(fd, "utf8");
       if (!text.includes("\0")) contents[f.filename] = text; // binary files have no text to review
     } catch {

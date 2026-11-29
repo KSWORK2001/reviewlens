@@ -36,6 +36,7 @@ export function ghOctokit({ run = execFile } = {}) {
         merge: ({ owner, repo, pull_number, ...body }) => send("PUT", `${pull({ owner, repo, pull_number })}/merge`, body),
       },
       git: {
+        getRef: ({ owner, repo, ref }) => json([`repos/${owner}/${repo}/git/ref/${path(ref)}`]),
         // GitHub answers 204 with no body.
         deleteRef: ({ owner, repo, ref }) => api(["-X", "DELETE", `repos/${owner}/${repo}/git/refs/${path(ref)}`]),
       },

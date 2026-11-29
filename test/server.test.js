@@ -37,7 +37,7 @@ function fakeGitHub() {
         update: async (p) => (sent.push(p), { data: {} }),
         merge: async (p) => (sent.push(p), { data: {} }),
       },
-      git: { deleteRef: async (p) => (sent.push(p), "") },
+      git: { getRef: async () => ({ data: { object: { sha: SHA } } }), deleteRef: async (p) => (sent.push(p), "") },
       issues: { create: async (p) => (sent.push(p), { data: { html_url: "https://github.com/o/r/issues/8" } }) },
     },
   };
@@ -127,7 +127,7 @@ test("page server: serves pages behind its key, previews each action, and acts o
   rmSync(join(dir, "loose-ends"), { recursive: true });
   writeFileSync(join(dir, "loose-ends"), "");
   const unsaved = await confirmed({ id: ID, do: "issue", issues: "2", loose: "yes" });
-  assert.match(unsaved.text, /<h1>Done<\/h1>[\s\S]*Opened the follow-up issue, but couldn’t note it as a loose end[\s\S]*href="https:\/\/github\.com\/o\/r\/issues\/8"/);
+  assert.match(unsaved.text, /<h1>Done<\/h1>[\s\S]*Opened the follow-up issue, but couldn’t note it as a loose end[\s\S]*note in o\/r that[\s\S]*href="https:\/\/github\.com\/o\/r\/issues\/8"/);
 });
 
 test("pages without the page server, and local reviews, have no buttons", async () => {

@@ -94,7 +94,7 @@ async function perform(r, form, { octokit, dir }) {
       // The issue exists by now, so a note that can't be saved is reported, not a reason to say nothing happened.
       return addNote(dir, `${r.owner}/${r.repo}`, looseEnd(r, url, picks)).then(
         (n) => ({ url, message: `Opened the follow-up issue and noted it as loose end #${n.id}.` }),
-        (err) => ({ url, message: `Opened the follow-up issue, but couldn’t note it as a loose end (${err.message}). To note it, ask Claude: “ReviewLens, note that ${looseEnd(r, url, picks)}”.` })
+        (err) => ({ url, message: `Opened the follow-up issue, but couldn’t note it as a loose end (${err.message}). To note it, ask Claude: “ReviewLens, note in ${r.owner}/${r.repo} that ${looseEnd(r, url, picks)}”.` })
       );
     }
     default:

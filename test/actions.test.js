@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,14 +22,17 @@ const review = {
   ],
 };
 
-function fakeOctokit(reject422 = 0, head = SHA, { fork = false, branchGone = false } = {}) {
+function fakeOctokit(reject422 = 0, head = SHA, { fork = false, branchGone = false, branchAt = SHA } = {}) {
   const sent = [];
   const pr = { html_url: "https://github.com/o/r/pull/7", node_id: "PR_7", head: { sha: head, ref: "login", repo: { full_name: fork ? "them/r" : "o/r" } }, base: { repo: { full_name: "o/r" } } };
   return {
     sent,
     graphql: async (query, variables) => (sent.push({ query, variables }), {}),
     rest: {
-      git: { deleteRef: async (p) => (branchGone ? Promise.reject(new Error("gh api: Reference does not exist (HTTP 422)")) : (sent.push({ deleteRef: p }), "")) },
+      git: {
+        getRef: async () => (branchGone ? Promise.reject(new Error("gh api: Not Found (HTTP 404)")) : { data: { object: { sha: branchAt } } }),
+        deleteRef: async (p) => (sent.push({ deleteRef: p }), ""),
+      },
       pulls: {
         get: async () => ({ data: pr }),
         update: async (p) => (sent.push({ update: p }), { data: {} }),
@@ -149,7 +152,10 @@ test("merge: only the reviewed commits, and only this repository's branch is del
   assert.deepEqual(await mergePullRequest(octokit, review, { method: "squash", deleteBranch: true }), { url: "https://github.com/o/r/pull/7", branchDeleted: true, branchError: null });
   assert.deepEqual(octokit.sent, [{ merge: { owner: "o", repo: "r", pull_number: 7, merge_method: "squash", sha: SHA } }, { deleteRef: { owner: "o", repo: "r", ref: "heads/login" } }]);
   const gone = await mergePullRequest(fakeOctokit(0, SHA, { branchGone: true }), review, { method: "merge", deleteBranch: true });
-  assert.deepEqual(gone, { url: "https://github.com/o/r/pull/7", branchDeleted: false, branchError: "gh api: Reference does not exist (HTTP 422)" }, "merged, with the failed delete as a note");
+  assert.deepEqual(gone, { url: "https://github.com/o/r/pull/7", branchDeleted: false, branchError: "gh api: Not Found (HTTP 404)" }, "merged, with the failed delete as a note");
+  const pushed = fakeOctokit(0, SHA, { branchAt: "c".repeat(40) });
+  assert.equal((await mergePullRequest(pushed, review, { method: "merge", deleteBranch: true })).branchError, "it has commits pushed since the merge");
+  assert.equal(pushed.sent.length, 1, "a branch with new commits isn't deleted");
   const fork = fakeOctokit(0, SHA, { fork: true });
   assert.equal((await mergePullRequest(fork, review, { method: "merge", deleteBranch: true })).branchDeleted, false);
   assert.equal(fork.sent.length, 1, "a fork's branch is left alone");
@@ -178,6 +184,9 @@ test("a finished loose end's ID is never given out again", async (t) => {
   await addNote(dir, "o/r", "two");
   await removeNotes(dir, [2]);
   assert.equal((await addNote(dir, "o/r", "three")).id, 3, "a late or second `done 2` can't reach the new note");
+  // An ID another add has taken but not yet published is skipped too.
+  writeFileSync(join(dir, "loose-ends", "4.taken"), "");
+  assert.equal((await addNote(dir, "o/r", "five")).id, 5);
   await assert.rejects(removeNotes(dir, [2]), /No loose end with ID 2/);
-  assert.deepEqual((await loadNotes(dir)).map((n) => [n.id, n.text]), [[1, "one"], [3, "three"]]);
+  assert.deepEqual((await loadNotes(dir)).map((n) => [n.id, n.text]), [[1, "one"], [3, "three"], [5, "five"]]);
 });

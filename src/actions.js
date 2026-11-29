@@ -54,10 +54,12 @@ export async function mergePullRequest(octokit, r, { method, deleteBranch }) {
   const ours = pr.head.repo?.full_name === pr.base.repo.full_name;
   const result = { url: pr.html_url, branchDeleted: false, branchError: null };
   if (deleteBranch && ours) {
-    await octokit.rest.git.deleteRef({ owner: r.owner, repo: r.repo, ref: `heads/${pr.head.ref}` }).then(
-      () => (result.branchDeleted = true),
-      (err) => (result.branchError = err.message)
-    );
+    const ref = { owner: r.owner, repo: r.repo, ref: `heads/${pr.head.ref}` };
+    // Only the merged branch: commits pushed to it since the merge would be lost.
+    // shortcut: a push between this check and the delete still is; GitHub's REST API has no compare-and-delete.
+    const { data } = await octokit.rest.git.getRef(ref).catch((err) => ({ data: { error: err.message } }));
+    if (data.object?.sha !== r.headSha) result.branchError = data.error ?? "it has commits pushed since the merge";
+    else await octokit.rest.git.deleteRef(ref).then(() => (result.branchDeleted = true), (err) => (result.branchError = err.message));
   }
   return result;
 }
