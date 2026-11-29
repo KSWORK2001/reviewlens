@@ -1,12 +1,32 @@
 // Collects local changes with git, in the same shape as collectPullRequest, so a branch or an uncommitted change
 // can be reviewed before it has a pull request.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 const git = (cwd, ...args) =>
   execFileSync("git", ["-c", "core.quotePath=false", ...args], { cwd, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "pipe"] });
 const DIFF = ["--no-color", "--no-ext-diff", "--no-textconv", "-M"];
+
+// Git C-quotes a path holding a quote, backslash or control character, even with core.quotePath=false: "b/a\"b.js".
+const ESC = { a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r" };
+const unquote = (s) => (s.startsWith('"') ? s.slice(1, -1).replace(/\\([0-7]{3}|.)/g, (_, c) => (c.length === 3 ? String.fromCharCode(parseInt(c, 8)) : (ESC[c] ?? c))) : s);
+const Q = String.raw`"(?:[^"\\]|\\.)*"`;
+const PATHS = [
+  [new RegExp(`^\\+\\+\\+ (${Q}|b/.+?)\t?$`, "m"), 2],
+  [new RegExp(`^rename to (${Q}|.+)$`, "m"), 0],
+  [new RegExp(`^--- (${Q}|a/.+?)\t?$`, "m"), 2],
+  // Binary and mode-only changes name the file only here.
+  // shortcut: an unquoted path containing " b/" misparses on this line; git gives no other name for such changes.
+  [new RegExp(`^diff --git (?:${Q}|a/.+?) (${Q}|b/.+)$`, "m"), 2],
+];
+const fileName = (head) => {
+  for (const [re, prefix] of PATHS) {
+    const m = re.exec(head);
+    if (m) return unquote(m[1]).slice(prefix);
+  }
+  throw new Error(`Can't read the file name in: ${head.split("\n")[0]}`);
+};
 
 // Splits `git diff` output into GitHub-style file entries, whose patch holds only the hunks (as parsePatch expects).
 export function parseDiff(text) {
@@ -17,14 +37,10 @@ export function parseDiff(text) {
       const [head, ...hunks] = block.split(/^(?=@@ )/m);
       const patch = hunks.join("").replace(/\n$/, "");
       const rows = patch ? patch.split("\n") : [];
-      const renamed = /^rename to (.+)$/m.exec(head)?.[1];
       // Git ends ---/+++ lines with a tab when the path has a space.
-      // shortcut: binary and mode-only changes name the file only on the `diff --git a/x b/x` line, which misparses paths containing " b/";
-      // paths with tabs, newlines or quotes come quoted and aren't unquoted.
-      const filename = /^\+\+\+ b\/(.+?)\t?$/m.exec(head)?.[1] ?? renamed ?? /^--- a\/(.+?)\t?$/m.exec(head)?.[1] ?? /^diff --git a\/.+? b\/(.+)$/m.exec(head)[1];
-      const status = /^new file/m.test(head) ? "added" : /^deleted file/m.test(head) ? "removed" : renamed ? "renamed" : "modified";
+      const status = /^new file/m.test(head) ? "added" : /^deleted file/m.test(head) ? "removed" : /^rename to /m.test(head) ? "renamed" : "modified";
       return {
-        filename,
+        filename: fileName(head),
         status,
         additions: rows.filter((l) => l.startsWith("+")).length,
         deletions: rows.filter((l) => l.startsWith("-")).length,
@@ -111,10 +127,13 @@ export function collectLocalChanges(cwd, base) {
   for (const f of files) {
     if (f.status === "removed") continue;
     try {
-      const text = readFileSync(join(root, f.filename), "utf8");
+      const file = join(root, f.filename);
+      // A symlink's diff already shows where it points; following it could send files from outside the repo.
+      if (lstatSync(file).isSymbolicLink()) continue;
+      const text = readFileSync(file, "utf8");
       if (!text.includes("\0")) contents[f.filename] = text; // binary files have no text to review
     } catch {
-      // A symlink to a folder or a file removed since: the diff still covers it.
+      // A file removed since: the diff still covers it.
     }
   }
   const [owner, repo] = repoName(root).split("/");

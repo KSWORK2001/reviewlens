@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // Fake `gh` (one PR waiting for review, at the head in FAKE_SHA) and fake `claude` (counts its calls).
 const GH = `#!/usr/bin/env node
@@ -36,7 +37,7 @@ test("requested: reviews PRs waiting for you, skips them until new commits arriv
   const calls = join(dir, "calls");
   writeFileSync(calls, "");
   const run = (sha) =>
-    execFileSync(process.execPath, [new URL("../src/local.js", import.meta.url).pathname, "requested"], {
+    execFileSync(process.execPath, [fileURLToPath(new URL("../src/local.js", import.meta.url)), "requested"], {
       env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, DATA_DIR: join(dir, "data"), FAKE_SHA: sha, CLAUDE_CALLS: calls, GH_LOG: join(dir, "gh.log") },
       encoding: "utf8",
     });

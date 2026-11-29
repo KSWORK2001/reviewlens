@@ -4,8 +4,10 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { openFollowUpIssue, postReview } from "../src/actions.js";
 import { parseArgs } from "../src/local.js";
+import { addNote, loadNotes } from "../src/notes.js";
 
 const SHA = "a".repeat(40);
 const issue = (over) => ({ severity: "important", title: "T", file: "src/app.js", start_line: null, line: null, problem: "P.", impact: "I.", fix: "F.", replacement: "", ...over });
@@ -100,7 +102,7 @@ test("loose ends: noted with the user's words, listed per repo, deleted when don
   const dir = mkdtempSync(join(tmpdir(), "reviewlens-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const cli = (args, input = "") =>
-    execFileSync(process.execPath, [new URL("../src/local.js", import.meta.url).pathname, "note", ...args], { env: { ...process.env, DATA_DIR: dir }, input, encoding: "utf8" });
+    execFileSync(process.execPath, [fileURLToPath(new URL("../src/local.js", import.meta.url)), "note", ...args], { env: { ...process.env, DATA_DIR: dir }, input, encoding: "utf8" });
   assert.equal(cli(["add", "--repo", "o/r"], "Tristin said we'd add retries later\n"), "Noted loose end #1 in o/r: Tristin said we'd add retries later\n");
   cli(["add", "--repo", "o/other"], "Docs for the CLI");
   assert.match(cli(["list", "--repo", "o/r"]), /^#1 o\/r \(noted \d{4}-\d\d-\d\d\): Tristin said we'd add retries later\n$/);
@@ -109,4 +111,18 @@ test("loose ends: noted with the user's words, listed per repo, deleted when don
   assert.throws(() => cli(["done", "1"]), /No loose end with ID 1/, "a typo can't pass as done");
   assert.throws(() => cli(["done"]), /Give the loose ends' IDs/);
   assert.throws(() => cli(["add", "--repo", "o/r"], "  "), /Say what the loose end is/);
+});
+
+test("loose ends noted at the same moment are all kept", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "reviewlens-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await Promise.all([1, 2, 3, 4, 5].map((i) => addNote(dir, "o/r", `note ${i}`)));
+  assert.deepEqual((await loadNotes(dir)).map((n) => n.id).sort(), [1, 2, 3, 4, 5]);
+});
+
+test("a suggestion holding a fence of its own gets a longer one, so GitHub applies all of it", async () => {
+  const octokit = fakeOctokit();
+  const replacement = "x();\n````\ny();";
+  await postReview(octokit, { ...review, issues: [issue({ line: 3, replacement })] }, { action: "comment", picks: [1], body: "" });
+  assert.ok(octokit.sent[0].comments[0].body.endsWith(`\`\`\`\`\`suggestion\n${replacement}\n\`\`\`\`\``));
 });

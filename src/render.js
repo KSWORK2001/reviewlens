@@ -45,8 +45,11 @@ const fileUrl = (r, f) =>
 // How a review names what it reviewed: a pull request, or local changes with no pull request.
 const ref = (r) => (r.number ? `#${r.number}` : "local changes");
 const repoRef = (r) => (r.number ? `${r.owner}/${r.repo} #${r.number}` : `${r.repo}, local changes`);
-// Four backticks so code containing ``` can't end the block early.
-const fence = (lang, text) => `\`\`\`\`${lang}\n${text.replace(/\n+$/, "")}\n\`\`\`\``;
+// Longer than any run of backticks in the text (four at least), so the code can't end the block early.
+const fence = (lang, text) => {
+  const f = "`".repeat(Math.max(4, ...(text.match(/`+/g) ?? []).map((run) => run.length + 1)));
+  return `${f}${lang}\n${text.replace(/\n+$/, "")}\n${f}`;
+};
 const agentTask = (f) =>
   `In ${f.file}${f.line == null ? "" : ` around line${ranged(f) ? "s" : ""} ${lines(f)}`}: ${f.title}. ${f.problem} Fix: ${f.fix}`;
 // Most severe first, numbered once, so "issue 3" means the same thing in the chat and on every dashboard page.

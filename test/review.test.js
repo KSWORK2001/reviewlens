@@ -124,6 +124,12 @@ test("buildPrompts reviews every file: a change over the budget is split into pa
   assert.ok(tags.length > 1, "a big file with no diff is split, and every piece names its file");
   assert.equal(bigNoDiff.match(/\| z\(\);$/gm).length, 200_000, "no line is lost");
   assert.match(bigNoDiff, /<file path="gen\.js" part="2 of \d+">\n\s*\d+ \| z\(\);/, "line numbers carry on in later pieces");
+
+  const commit = (i) => ({ sha: `c${i}`, message: `Commit ${i}`, files: Array.from({ length: 40 }, (_, j) => ({ filename: `src/module-${j}/file-${i}.js`, additions: 1, deletions: 0 })) });
+  const busy = buildPrompts({ ...pr, body: "log line\n".repeat(20_000), commits: Array.from({ length: 250 }, (_, i) => commit(i)) }, CONTENT);
+  assert.ok(busy.every((p) => p.length <= BUDGET), "a long description and commit list don't push a part over the budget");
+  assert.match(busy[0], /cut short: \d+ more characters/);
+  assert.equal(busy.join("").match(/^\+x$/gm).length, 300_000, "and no line of the change is lost");
 });
 
 test("a change reviewed in parts is combined into one review, with the chosen intensity", async () => {

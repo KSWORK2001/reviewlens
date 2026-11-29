@@ -12,6 +12,7 @@ export function ghOctokit({ run = execFile } = {}) {
         e.status = Number(/HTTP (\d{3})/.exec(stderr)?.[1]) || undefined;
         reject(e);
       });
+      child.stdin?.on("error", () => {}); // EPIPE when gh exits early; the callback reports why
       child.stdin?.end(input === undefined ? "" : JSON.stringify(input));
     });
   const json = async (args, input) => ({ data: JSON.parse(await api(args, input)) });

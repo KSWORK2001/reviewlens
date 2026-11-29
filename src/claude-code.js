@@ -30,6 +30,7 @@ function ask({ model, system, messages, output_config }, bin, run) {
       const text = r.structured_output ? JSON.stringify(r.structured_output) : r.result;
       resolve({ stop_reason: r.stop_reason === "refusal" ? "refusal" : "end_turn", content: [{ type: "text", text }] });
     });
+    child.stdin.on("error", () => {}); // EPIPE when claude exits early; "close" reports why
     child.stdin.end(messages.map((m) => m.content).join("\n\n"));
   });
 }

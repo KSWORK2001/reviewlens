@@ -90,7 +90,7 @@ async function reviewOne(arg, { intensity }) {
 
 // Every open pull request waiting for your review, one at a time; ones already reviewed at their current head are skipped.
 async function reviewRequested({ intensity }) {
-  const prs = JSON.parse(gh("search", "prs", "--review-requested=@me", "--state=open", "--json", "number,repository,url", "--limit", "100"));
+  const prs = JSON.parse(gh("search", "prs", "--review-requested=@me", "--state=open", "--json", "number,repository,url", "--limit", "1000"));
   const seen = new Set((await loadIndex()).map((e) => `${e.key}@${e.headSha}`));
   const octokit = ghOctokit();
   let failed = 0;

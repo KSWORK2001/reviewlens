@@ -189,20 +189,29 @@ export function splitPatch(patch, max) {
   return parts.map((p) => p.replace(/\n$/, ""));
 }
 
+// Cut to max characters, saying so. Only for what isn't code: a long description or commit list.
+const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}\n…(cut short: ${text.length - max} more characters)\n` : text);
+const commitBlock = (c, body) => `\n<commit sha="${c.sha}">\n<message>\n${c.message}\n</message>\n${body}</commit>\n`;
+const fileDiffs = (files) => files.map((f) => `--- ${f.filename} (${f.status}, +${f.additions} -${f.deletions})\n${f.patch ?? "(no text diff)"}\n\n`).join("");
+
 const header = (pr) => `${pr.number ? `Pull request #${pr.number}` : "Local changes, no pull request yet,"} in ${pr.owner}/${pr.repo}
 Title: ${pr.title}
 Author: ${pr.author}
 Merging ${pr.head} into ${pr.base}
 
 <description>
-${pr.body || "(none)"}
+${clip(pr.body || "(none)", 20_000)}
 </description>
 ${pr.looseEnds?.length ? `\n<loose_ends>\n${pr.looseEnds.map((n) => `#${n.id} (noted ${n.createdAt.slice(0, 10)}): ${n.text}`).join("\n")}\n</loose_ends>\n` : ""}`;
 
 // The change as one or more prompts under BUDGET each, so every file is reviewed however big the change is.
 // Each file's diff stays with its full new version when both fit; a diff too big for one prompt is split into pieces.
 export function buildPrompts(pr, contents = {}) {
-  const room = BUDGET - 20_000; // left for the header, description and commit list
+  // Each prompt gets every commit's message and file list, a quarter of the budget at most, and the header.
+  // What's left is room for the files; 1,000 more is for the part note and tags.
+  const files = (c) => c.files.map((f) => `${f.filename} (+${f.additions} -${f.deletions})`).join("\n");
+  const commits = clip(pr.commits.map((c) => commitBlock(c, pr.commits.length === 1 ? "(same as combined diff)\n" : `Files: ${files(c)}\n`)).join(""), BUDGET / 4);
+  const room = BUDGET - header(pr).length - commits.length - 1_000;
   const units = [];
   for (const f of pr.files) {
     const head = `--- ${f.filename} (${f.status}, +${f.additions} -${f.deletions})\n`;
@@ -234,25 +243,16 @@ export function buildPrompts(pr, contents = {}) {
   if (!batches.length) batches.push({ diff: "", full: "", size: 0 });
 
   return batches.map((b, i) => {
-    let prompt = `${header(pr)}${batches.length > 1 ? `\nThis change is too big for one review, so it's split into ${batches.length} parts by file. This is part ${i + 1}: review only the files in it, and say nothing about the files you can't see.\n` : ""}
+    const prompt = `${header(pr)}${batches.length > 1 ? `\nThis change is too big for one review, so it's split into ${batches.length} parts by file. This is part ${i + 1}: review only the files in it, and say nothing about the files you can't see.\n` : ""}
 <full_files>
 ${b.full || "(not available)\n"}</full_files>
 
 <combined_diff>
 ${b.diff}</combined_diff>
 `;
-    let left = BUDGET - prompt.length;
-    for (const c of pr.commits) {
-      // Per-commit diffs only when they fit; otherwise the commit's message and file list.
-      // A single-commit change's commit diff equals the combined diff; don't pay for it twice.
-      const diff = c.files.map((f) => `--- ${f.filename} (${f.status}, +${f.additions} -${f.deletions})\n${f.patch ?? "(no text diff)"}\n\n`).join("");
-      const files = c.files.map((f) => `${f.filename} (+${f.additions} -${f.deletions})`).join("\n");
-      const body = pr.commits.length === 1 ? "(same as combined diff)\n" : batches.length === 1 && diff.length < left ? diff : `Files: ${files}\n`;
-      const block = `\n<commit sha="${c.sha}">\n<message>\n${c.message}\n</message>\n${body}</commit>\n`;
-      left -= block.length;
-      prompt += block;
-    }
-    return prompt;
+    // A change reviewed in one part also gets each commit's own diff, when they fit. (One commit's diff is the combined diff.)
+    const diffs = pr.commits.length > 1 && batches.length === 1 ? pr.commits.map((c) => commitBlock(c, fileDiffs(c.files))).join("") : "";
+    return prompt + (diffs && prompt.length + diffs.length <= BUDGET ? diffs : commits);
   });
 }
 // How hard the review pushes. The user picks one in the plugin's settings.

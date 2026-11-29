@@ -23,7 +23,7 @@ Every changed file is reviewed. A change too big for one prompt (about 400 KB of
 
 ## Install
 
-You need Node 22 or newer, [Claude Code](https://claude.com/claude-code), and, for pull requests, the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). There's nothing to `npm install` and no API key: the review runs on your Claude Code login.
+You need Node 22 or newer, [Claude Code](https://claude.com/claude-code) v2.1.271 or newer (older versions can't load the intensity setting), and, for pull requests, the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). There's nothing to `npm install` and no API key: the review runs on your Claude Code login.
 
 From GitHub:
 

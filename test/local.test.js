@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -78,16 +78,23 @@ test("local review: branch commits, uncommitted and untracked changes, rendered 
   unlinkSync(join(dir, "gone.js"));
   writeFileSync(join(dir, "new.txt"), "hello");
   writeFileSync(join(dir, "my notes.md"), "# hi\n");
+  writeFileSync(join(dir, 'say "hi".js'), "hi();\n");
+  const secret = join(mkdtempSync(join(tmpdir(), "reviewlens-outside-")), "credentials");
+  t.after(() => rmSync(join(secret, ".."), { recursive: true, force: true }));
+  writeFileSync(secret, "aws_secret=xyz\n");
+  symlinkSync(secret, join(dir, "config.txt"));
 
   const changes = collectLocalChanges(dir, "main");
   const byName = Object.fromEntries(changes.files.map((f) => [f.filename, f]));
-  assert.deepEqual(Object.keys(byName).sort(), ["a.js", "gone.js", "my notes.md", "new.txt"], "a space in a path survives");
+  assert.deepEqual(Object.keys(byName).sort(), ["a.js", "config.txt", "gone.js", "my notes.md", "new.txt", 'say "hi".js'], "spaces and quotes in a path survive");
+  assert.match(byName["config.txt"].patch, /credentials/, "a symlink's diff shows where it points");
   assert.deepEqual([byName["a.js"].status, byName["a.js"].additions, byName["a.js"].deletions], ["modified", 1, 1]);
   assert.equal(byName["gone.js"].status, "removed");
   assert.equal(byName["new.txt"].status, "added", "untracked files are included");
   assert.match(byName["a.js"].patch, /^@@ -1,2 \+1,2 @@\n one\(\);\n-two\(\);\n\+zwei\(\);$/, "the patch holds only hunks");
-  assert.deepEqual(changes.commits.map((c) => [c.message, c.files.length]), [["Rename two\n\nIn German.", 1], ["Uncommitted changes", 3]]);
-  assert.deepEqual(Object.keys(changes.contents).sort(), ["a.js", "my notes.md", "new.txt"], "removed files have no contents");
+  assert.deepEqual(changes.commits.map((c) => [c.message, c.files.length]), [["Rename two\n\nIn German.", 1], ["Uncommitted changes", 5]]);
+  assert.deepEqual(Object.keys(changes.contents).sort(), ["a.js", "my notes.md", "new.txt", 'say "hi".js'], "removed files and symlinks have no contents");
+  assert.doesNotMatch(JSON.stringify(changes), /aws_secret/, "nothing outside the repository is read");
   assert.equal(changes.base, "main");
   assert.equal(changes.title, "Changes on feature");
 
