@@ -22,7 +22,7 @@ Always pass `--intensity` exactly like that, in single quotes. Put each of the u
 
 What to review:
 - `owner/repo#123`, a pull request URL, or `#123` (a PR in this folder's GitHub repo): that pull request.
-- `requested`: every open pull request where the user is a requested reviewer. Ones already reviewed at their current commit are skipped.
+- `requested`: every open pull request where the user is a requested reviewer, up to 1,000 (GitHub search's limit; it says so when it hits it). Ones already reviewed at their current commit are skipped.
 - Empty: this branch plus any uncommitted (and untracked) changes, against the remote's default branch.
 - Anything else: a branch, tag or commit to compare this branch and its uncommitted changes against.
 

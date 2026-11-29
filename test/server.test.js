@@ -86,35 +86,48 @@ test("page server: serves pages behind its key, previews each action, and acts o
   assert.match(page.csp, /form-action 'self' http:\/\/127\.0\.0\.1:\d+/);
 
   // Preview: the exact text and line comments, and nothing sent.
-  const approve = { id: ID, do: "review", event: "approve", body: "Ship it once XSS is fixed.", issues: "1" };
-  const preview = await call(port, "POST", `/${KEY}/act`, { body: form([...Object.entries(approve), ["issues", "2"]]) });
+  const post = (fields) => call(port, "POST", `/${KEY}/act`, { body: form(fields) });
+  const tokenIn = (html) => /<input type="hidden" name="confirm" value="([0-9a-f-]{36})"><button class="btn btn--go"/.exec(html)?.[1];
+  const confirmed = async (fields) => post({ confirm: tokenIn((await post(fields)).text) });
+  const approve = [["id", ID], ["do", "review"], ["event", "approve"], ["body", "Ship it once XSS is fixed."], ["issues", "1"], ["issues", "2"]];
+  const preview = await post(approve);
   assert.equal(preview.status, 200);
   assert.match(preview.text, /<h1>Approve: #7<\/h1>/);
   assert.match(preview.text, /Ship it once XSS is fixed\.\n\n- 🟠 Important \(should fix\): \*\*Far away\*\*/, "issue 2 isn't on a changed line, so it goes in the text");
   assert.match(preview.text, /<h3 class="mono">src\/app\.js:2<\/h3><pre class="preview">[\s\S]*XSS/);
-  assert.match(preview.text, /<input type="hidden" name="issues" value="1"><input type="hidden" name="issues" value="2"><input type="hidden" name="confirm" value="yes"><button class="btn btn--go" type="submit">Approve on GitHub<\/button>/);
+  assert.match(preview.text, />Approve on GitHub<\/button>/);
   assert.equal(github.sent.length, 0);
 
-  // Confirmed: posted, once.
-  const done = await call(port, "POST", `/${KEY}/act`, { body: form([...Object.entries(approve), ["issues", "2"], ["confirm", "yes"]]) });
+  // Confirmed: posted once, even when the button is clicked twice at once or the page is sent again.
+  const token = tokenIn(preview.text);
+  const [done, twice] = await Promise.all([post({ confirm: token }), post({ confirm: token })]);
   assert.match(done.text, /Posted your review on #7\. <a href="https:\/\/github\.com\/o\/r\/pull\/7#pullrequestreview-1">See it on GitHub<\/a>/);
+  assert.equal(twice.text, done.text);
+  assert.match((await post({ confirm: token })).text, /Posted your review on #7/);
   assert.equal(github.sent.length, 1);
   assert.deepEqual([github.sent[0].event, github.sent[0].comments.length], ["APPROVE", 1]);
+  assert.match((await post({ confirm: "0b9e4a52-0000-4000-8000-000000000000" })).text, /This confirmation has expired/);
 
   // Mistakes show in the preview, before anything can be confirmed.
-  const empty = await call(port, "POST", `/${KEY}/act`, { body: form({ id: ID, do: "review", event: "comment", body: "" }) });
-  assert.deepEqual([empty.status, /Write your review first/.test(empty.text), /class="btn btn--go"/.test(empty.text)], [400, true, false]);
-  assert.match((await call(port, "POST", `/${KEY}/act`, { body: form({ id: ID, do: "issue", issues: "9" }) })).text, /This review has no issue 9/);
-  assert.equal((await call(port, "POST", `/${KEY}/act`, { body: form({ id: "../x", do: "merge" }) })).status, 400);
+  const empty = await post({ id: ID, do: "review", event: "comment", body: "" });
+  assert.deepEqual([empty.status, /Write your review first/.test(empty.text), tokenIn(empty.text)], [400, true, undefined]);
+  assert.match((await post({ id: ID, do: "issue", issues: "9" })).text, /This review has no issue 9/);
+  assert.equal((await post({ id: "../x", do: "merge" })).status, 400);
 
   // Merge, status, and a follow-up issue noted as a loose end.
-  await call(port, "POST", `/${KEY}/act`, { body: form({ id: ID, do: "merge", method: "squash", delete: "yes", confirm: "yes" }) });
+  await confirmed({ id: ID, do: "merge", method: "squash", delete: "yes" });
   assert.deepEqual(github.sent.slice(1, 3), [{ owner: "o", repo: "r", pull_number: 7, merge_method: "squash", sha: SHA }, { owner: "o", repo: "r", ref: "heads/login" }]);
-  assert.match((await call(port, "POST", `/${KEY}/act`, { body: form({ id: ID, do: "status", status: "close", confirm: "yes" }) })).text, /Closed #7\./);
-  const followUp = await call(port, "POST", `/${KEY}/act`, { body: form({ id: ID, do: "issue", issues: "2", note: "Merging for Friday.", loose: "yes", confirm: "yes" }) });
+  assert.match((await confirmed({ id: ID, do: "status", status: "close" })).text, /Closed #7\./);
+  const followUp = await confirmed({ id: ID, do: "issue", issues: "2", note: "Merging for Friday.", loose: "yes" });
   assert.match(followUp.text, /Opened the follow-up issue and noted it as loose end #1\./);
   assert.equal(github.sent.at(-1).title, "Follow-ups from #7: Add login");
   assert.match((await loadNotes(dir))[0].text, /^Follow-ups from #7 \(Add login\) are in https:\/\/github\.com\/o\/r\/issues\/8: issues 2/);
+
+  // An issue that opened is reported, with its link, even when its loose end can't be saved.
+  rmSync(join(dir, "loose-ends"), { recursive: true });
+  writeFileSync(join(dir, "loose-ends"), "");
+  const unsaved = await confirmed({ id: ID, do: "issue", issues: "2", loose: "yes" });
+  assert.match(unsaved.text, /<h1>Done<\/h1>[\s\S]*Opened the follow-up issue, but couldn’t note it as a loose end[\s\S]*href="https:\/\/github\.com\/o\/r\/issues\/8"/);
 });
 
 test("pages without the page server, and local reviews, have no buttons", async () => {

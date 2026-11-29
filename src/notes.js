@@ -1,6 +1,8 @@
 // Your loose ends: things someone said would be done later ("Tristin said we'd add retries later"), kept per
 // repository until they're done, then deleted. Each one is its own file, loose-ends/<id>.json, so notes added or
 // finished at the same moment, even by separate processes, can't overwrite each other, and there's no lock to go stale.
+// A finished note leaves an empty <id>.done, so its ID is never given out again: a "done 3" from an old list, or one
+// racing another, can only ever delete the note that was #3.
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,10 +11,11 @@ const folder = (dir) => join(dir, "loose-ends");
 const file = (dir, id) => join(folder(dir), `${id}.json`);
 const gone = (err) => (err.code === "ENOENT" ? null : Promise.reject(err));
 
+const names = async (dir) => (await readdir(folder(dir)).catch(gone)) ?? [];
+
 export async function loadNotes(dir) {
-  const names = (await readdir(folder(dir)).catch(gone)) ?? [];
   const notes = await Promise.all(
-    names
+    (await names(dir))
       .filter((name) => /^\d+\.json$/.test(name))
       // One finished between the listing and the read is simply gone.
       .map((name) => readFile(join(folder(dir), name), "utf8").then((json) => ({ id: Number.parseInt(name, 10), ...JSON.parse(json) }), gone))
@@ -29,7 +32,8 @@ export async function addNote(dir, repo, text) {
   const draft = join(folder(dir), `.${randomUUID()}`);
   await writeFile(draft, JSON.stringify(note, null, 1));
   try {
-    for (let id = Math.max(0, ...(await loadNotes(dir)).map((n) => n.id)) + 1; ; id++) {
+    const used = (await names(dir)).map((name) => /^(\d+)\.(?:json|done)$/.exec(name)?.[1]).filter(Boolean).map(Number);
+    for (let id = Math.max(0, ...used) + 1; ; id++) {
       try {
         await link(draft, file(dir, id));
         return { id, ...note };
@@ -48,7 +52,7 @@ export async function removeNotes(dir, ids) {
   const notes = await loadNotes(dir);
   const missing = ids.filter((id) => !notes.some((n) => n.id === id));
   if (missing.length) throw new Error(`No loose end with ID ${missing.join(", ")}.`);
-  // Deleted elsewhere at the same moment is done all the same.
-  await Promise.all(ids.map((id) => unlink(file(dir, id)).catch(gone)));
+  // The .done goes first, so the ID is never free for a new note; deleted elsewhere at the same moment is done all the same.
+  await Promise.all(ids.map(async (id) => (await writeFile(join(folder(dir), `${id}.done`), ""), await unlink(file(dir, id)).catch(gone))));
   return notes.filter((n) => ids.includes(n.id));
 }

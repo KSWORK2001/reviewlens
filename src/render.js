@@ -326,7 +326,7 @@ function actionsPanel(r, issues) {
 export function actionPage(r, { title, body, act, fields, button }) {
   const hidden = fields ? [...fields].map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("") : "";
   const confirm = button
-    ? `<form class="confirm__go" method="post" action="${esc(act)}">${hidden}<input type="hidden" name="confirm" value="yes"><button class="btn btn--go" type="submit">${esc(button)}</button></form><p class="act__note">Nothing has been sent yet. To cancel, close this tab.</p>`
+    ? `<form class="confirm__go" method="post" action="${esc(act)}">${hidden}<button class="btn btn--go" type="submit">${esc(button)}</button></form><p class="act__note">Nothing has been sent yet. To cancel, close this tab.</p>`
     : `<p class="act__note">You can close this tab.</p>`;
   const about = r ? `<p class="byline"><a href="${esc(r.url)}">${esc(repoRef(r))}</a>: ${esc(r.title)}</p>` : "";
   return standalone(

@@ -50,10 +50,16 @@ export async function mergePullRequest(octokit, r, { method, deleteBranch }) {
   const { pr, moved } = await now(octokit, r);
   if (moved) throw new Error(`Not merged: ${moved}. Review it again first.`);
   await octokit.rest.pulls.merge({ ...target(r), merge_method: method, sha: r.headSha });
-  // A branch in someone's fork isn't this repository's to delete.
+  // A branch in someone's fork isn't this repository's to delete. Once merged, a failed delete is a note, not a failure.
   const ours = pr.head.repo?.full_name === pr.base.repo.full_name;
-  if (deleteBranch && ours) await octokit.rest.git.deleteRef({ owner: r.owner, repo: r.repo, ref: `heads/${pr.head.ref}` });
-  return { url: pr.html_url, branchDeleted: Boolean(deleteBranch && ours) };
+  const result = { url: pr.html_url, branchDeleted: false, branchError: null };
+  if (deleteBranch && ours) {
+    await octokit.rest.git.deleteRef({ owner: r.owner, repo: r.repo, ref: `heads/${pr.head.ref}` }).then(
+      () => (result.branchDeleted = true),
+      (err) => (result.branchError = err.message)
+    );
+  }
+  return result;
 }
 
 // close, reopen, ready (for review) or draft.

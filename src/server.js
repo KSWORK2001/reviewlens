@@ -2,7 +2,7 @@
 // happen; only when the user confirms does it act on GitHub. It listens on 127.0.0.1 only and answers only to that
 // name (so a site can't reach it by pointing its own domain there), and every URL starts with a secret key kept in
 // ~/.reviewlens, so other sites and other users on this computer can't use it.
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -80,8 +80,9 @@ async function perform(r, form, { octokit, dir }) {
       return { url: await postReview(octokit, r, { action: form.get("event"), picks, body: form.get("body") ?? "" }), message: `Posted your review on ${pr}.` };
     case "merge": {
       const wanted = form.get("delete") === "yes";
-      const { url, branchDeleted } = await mergePullRequest(octokit, r, { method: form.get("method"), deleteBranch: wanted });
-      return { url, message: `Merged ${pr}${branchDeleted ? " and deleted its branch" : ""}.${wanted && !branchDeleted ? " Its branch is in a fork, so it stays." : ""}` };
+      const { url, branchDeleted, branchError } = await mergePullRequest(octokit, r, { method: form.get("method"), deleteBranch: wanted });
+      const branch = !wanted || branchDeleted ? "" : branchError ? ` Its branch wasn't deleted: ${branchError}` : " Its branch is in a fork, so it stays.";
+      return { url, message: `Merged ${pr}${branchDeleted ? " and deleted its branch" : ""}.${branch}` };
     }
     case "status": {
       const status = form.get("status");
@@ -89,8 +90,12 @@ async function perform(r, form, { octokit, dir }) {
     }
     case "issue": {
       const url = await openFollowUpIssue(octokit, r, { picks, note: form.get("note") ?? "" });
-      const n = form.get("loose") === "yes" ? await addNote(dir, `${r.owner}/${r.repo}`, looseEnd(r, url, picks)) : null;
-      return { url, message: `Opened the follow-up issue${n ? ` and noted it as loose end #${n.id}` : ""}.` };
+      if (form.get("loose") !== "yes") return { url, message: "Opened the follow-up issue." };
+      // The issue exists by now, so a note that can't be saved is reported, not a reason to say nothing happened.
+      return addNote(dir, `${r.owner}/${r.repo}`, looseEnd(r, url, picks)).then(
+        (n) => ({ url, message: `Opened the follow-up issue and noted it as loose end #${n.id}.` }),
+        (err) => ({ url, message: `Opened the follow-up issue, but couldn’t note it as a loose end (${err.message}). To note it, ask Claude: “ReviewLens, note that ${looseEnd(r, url, picks)}”.` })
+      );
     }
     default:
       throw new Error("This page asked for an action ReviewLens doesn't know.");
@@ -98,6 +103,10 @@ async function perform(r, form, { octokit, dir }) {
 }
 
 export function reviewServer({ dir, key, octokit }) {
+  // Each preview's confirm button holds a token for what was previewed. The first click claims it, and a double click
+  // or a resubmit gets that same outcome instead of doing it again. A restarted server has none, so it asks to preview again.
+  // shortcut: tokens stay until the server stops (after a day without use); one person's clicks don't add up to much.
+  const previews = new Map();
   const server = createServer(async (req, res) => {
     const send = (status, html) => {
       // Forms post to 127.0.0.1 even on a page opened as localhost.
@@ -120,13 +129,23 @@ export function reviewServer({ dir, key, octokit }) {
         return html ? send(200, html) : send(404, "");
       }
       if (req.method !== "POST" || rest !== "/act") return send(404, "");
-      const form = new URLSearchParams(await readBody(req));
+      const posted = new URLSearchParams(await readBody(req));
+      const token = posted.get("confirm");
+      const shown = token && previews.get(token);
+      if (token && !shown) throw new Error("This confirmation has expired, since the page server restarted. Go back to the review and press its button again.");
+      const form = shown ? shown.form : posted; // a confirm does what was previewed
       const id = form.get("id") ?? "";
       if (!UUID.test(id)) throw new Error("This page doesn't name a review.");
       r = JSON.parse(await readFile(join(dir, `${id}.json`), "utf8"));
       if (!r.number) throw new Error("That review is of local changes, so there's no pull request to act on.");
-      if (form.get("confirm") !== "yes") return send(200, actionPage(r, { act, fields: form, ...preview(r, form) }));
-      const { url, message } = await perform(r, form, { octokit, dir });
+      if (!shown) {
+        const page = preview(r, form);
+        const next = randomUUID();
+        previews.set(next, { form });
+        return send(200, actionPage(r, { act, fields: new URLSearchParams({ confirm: next }), ...page }));
+      }
+      shown.outcome ??= perform(r, form, { octokit, dir }); // claimed before anything is awaited
+      const { url, message } = await shown.outcome;
       send(200, actionPage(r, { title: "Done", body: hint(`${esc(message)} <a href="${esc(url)}">See it on GitHub</a>.`) }));
     } catch (err) {
       send(err.code === "ENOENT" ? 404 : 400, actionPage(r, { title: "Not done", body: hint(esc(err.stderr?.toString().trim() || err.message)) }));

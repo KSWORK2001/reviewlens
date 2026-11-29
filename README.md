@@ -52,7 +52,7 @@ claude --plugin-dir ~/Documents/GitHub/reviewlens
 | `/reviewlens` | This branch plus uncommitted and untracked changes, against the remote's default branch (or just the uncommitted changes when there's no remote) |
 | `/reviewlens main` | The same, against another branch, tag or commit |
 | `/reviewlens owner/repo#123` | A pull request. A PR URL works too, and so does `#123` for a PR in the current folder's repo |
-| `/reviewlens requested` | Every open pull request where you're a requested reviewer. PRs already reviewed at their current commit are skipped, so new commits get a new review |
+| `/reviewlens requested` | Every open pull request where you're a requested reviewer, up to 1,000 (the most GitHub's search returns; it says so when it hits that). PRs already reviewed at their current commit are skipped, so new commits get a new review |
 
 Add `--chill`, `--moderate` or `--assertive` to any of these for one review. The default is a plugin setting, **Review intensity**: change it in `/config` or with `/plugin configure reviewlens`.
 
