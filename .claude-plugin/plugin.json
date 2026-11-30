@@ -1,0 +1,22 @@
+{
+  "name": "reviewlens",
+  "description": "Personal review aid: reviews a GitHub pull request, the PRs waiting for your review, or your local changes with Claude, and writes an HTML page with the verdict, how it works, issues with fixes and questions for the author. Approves, requests changes, comments, merges, changes PR status and opens follow-up issues from the page or the chat, only when you confirm, and keeps your loose ends per repo.",
+  "version": "2.0.0",
+  "author": {
+    "name": "KSWORK2001"
+  },
+  "repository": "https://github.com/KSWORK2001/reviewlens",
+  "userConfig": {
+    "intensity": {
+      "type": "string",
+      "title": "Review intensity",
+      "description": "How hard reviews push: chill (only what matters), moderate, or assertive (every real issue, minor ones too)",
+      "options": [
+        "chill",
+        "moderate",
+        "assertive"
+      ],
+      "default": "moderate"
+    }
+  }
+}
