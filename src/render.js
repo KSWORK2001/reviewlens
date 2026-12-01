@@ -10,7 +10,13 @@ const URGENCY = { critical: "must fix", important: "should fix", minor: "nice to
 // What kind of problem an issue is (ponytail's review order), and for lean ones about how many lines its fix removes.
 const KIND = { bug: "Bug", risk: "Risk", scale: "Scale", test: "Missing test", speed: "Speed", lean: "Lean", other: "" };
 const saves = (f) => (f.kind === "lean" && f.lines_saved > 0 ? f.lines_saved : 0);
-const kindLabel = (f) => [KIND[f.kind], saves(f) && `−${plural(saves(f), "line")}`].filter(Boolean).join(", ");
+const CATEGORY = { security: "Security", stability: "Stability", data: "Data integrity", correctness: "Correctness", performance: "Performance", maintainability: "Maintainability" };
+const EFFORT = { quick_win: "Quick win", heavy_lift: "Heavy lift", low_value: "Low value" };
+// ponytail's kind, then what it harms and the effort to fix: "Bug · Correctness · Quick win". Older reviews have only the kind.
+const kindLabel = (f) =>
+  [[KIND[f.kind], saves(f) && `−${plural(saves(f), "line")}`].filter(Boolean).join(", "), CATEGORY[f.category], EFFORT[f.effort]].filter(Boolean).join(" · ");
+// Something the change didn't touch but should have: stale docs, copy, callers, old data.
+const leftBehind = (f) => f.scope === "left_behind";
 const linesSaved = (r) => r.issues.reduce((n, f) => n + saves(f), 0);
 const INTENSITY = { chill: "Chill", moderate: "Moderate", assertive: "Assertive" };
 const DOT = { critical: "🔴", important: "🟠", minor: "🟡" };
@@ -52,8 +58,10 @@ const fence = (lang, text) => {
 };
 const agentTask = (f) =>
   `In ${f.file}${f.line == null ? "" : ` around line${ranged(f) ? "s" : ""} ${lines(f)}`}: ${f.title}. ${f.problem} Fix: ${f.fix}`;
-// Most severe first, numbered once, so "issue 3" means the same thing in the chat and on every dashboard page.
-const numbered = (r) => SEVERITIES.flatMap((s) => r.issues.filter((f) => f.severity === s)).map((f, i) => ({ ...f, n: i + 1 }));
+// The change's own issues, then what it left behind, most severe first in each, numbered once, so "issue 3" means
+// the same thing in the chat and on every dashboard page.
+const numbered = (r) =>
+  [false, true].flatMap((behind) => SEVERITIES.flatMap((s) => r.issues.filter((f) => f.severity === s && leftBehind(f) === behind))).map((f, i) => ({ ...f, n: i + 1 }));
 
 // Turns a GitHub unified-diff patch into rows with old/new line numbers.
 export function parsePatch(patch) {
@@ -146,18 +154,18 @@ export function reviewMarkdown(r, dashboardUrl) {
   if (r.assumed_load) out.push("", `**Judged for:** ${prose(r.assumed_load)}`);
   if (r.walkthrough.length) out.push("", "### How it works", "", ...r.walkthrough.map((w) => `- \`${w.file}\`: ${prose(w.what)}`));
   if (r.strengths.length) out.push("", "### Strengths", "", ...r.strengths.map((s) => `- ${prose(s)}`));
-  out.push("", `### Issues (${issues.length})`);
-  if (!issues.length) out.push("", "None found.");
-  for (const s of SEVERITIES) {
-    const group = issues.filter((f) => f.severity === s);
-    if (!group.length) continue;
-    out.push("", `**${severityMd(s)}**`, "");
-    out.push(
-      group
-        .map((f) => `${f.n}. **${prose(f.title)}** · [\`${loc(f)}\`](${fileUrl(r, f)})${kindLabel(f) ? ` · ${kindLabel(f)}` : ""}\n   ${prose(f.problem)}\n   **Why it matters:** ${prose(f.impact)}\n   **Fix:** ${prose(f.fix)}`)
-        .join("\n\n")
-    );
-  }
+  const bySeverity = (list) =>
+    SEVERITIES.flatMap((s) => {
+      const group = list.filter((f) => f.severity === s);
+      const item = (f) => `${f.n}. **${prose(f.title)}** · [\`${loc(f)}\`](${fileUrl(r, f)})${kindLabel(f) ? ` · ${kindLabel(f)}` : ""}\n   ${prose(f.problem)}\n   **Why it matters:** ${prose(f.impact)}\n   **Fix:** ${prose(f.fix)}`;
+      return group.length ? ["", `**${severityMd(s)}**`, "", group.map(item).join("\n\n")] : [];
+    });
+  const own = issues.filter((f) => !leftBehind(f));
+  const behind = issues.filter(leftBehind);
+  out.push("", `### Issues (${own.length})`);
+  if (!own.length) out.push("", "None found.");
+  out.push(...bySeverity(own));
+  if (behind.length) out.push("", `### Left behind (${behind.length})`, "", "What the change didn't touch but should have: stale docs, copy and callers, and data from older versions.", ...bySeverity(behind));
   if (linesSaved(r)) out.push("", `**Lean:** about −${plural(linesSaved(r), "line")} possible.`);
   if (r.questions.length) {
     out.push("", "### Questions for the author", "", ...r.questions.map((q, i) => `${i + 1}. ${prose(q.question)} · [\`${loc(q)}\`](${fileUrl(r, q)})`));
@@ -248,15 +256,23 @@ export function renderOverview(r, base) {
         .join("")}</ol>`
     : "";
   const bySeverity = (s) => issues.filter((f) => f.severity === s);
-  const groups = SEVERITIES.filter((s) => bySeverity(s).length)
-    .map(
-      (s) => `<section class="group" id="${s}" aria-labelledby="${s}-h"><h3 class="group__h" id="${s}-h">${GROUP[s]}</h3>
-<ol class="panel ledger">${bySeverity(s).map((f) => `<li class="issue" id="issue-${f.n}">${record(f, `<h4 class="issue__title">${text(f.title)}</h4>${kindLabel(f) ? `<span class="chip">${esc(kindLabel(f))}</span>` : ""}${where(f)}`)}</li>`).join("")}</ol></section>`
-    )
-    .join("");
+  // One ledger per severity; left-behind ones get their own section and ids, after the change's own.
+  const groups = (list, prefix) =>
+    SEVERITIES.filter((s) => list.some((f) => f.severity === s))
+      .map(
+        (s) => `<section class="group" id="${prefix}${s}" aria-labelledby="${prefix}${s}-h"><h3 class="group__h" id="${prefix}${s}-h">${GROUP[s]}</h3>
+<ol class="panel ledger">${list.filter((f) => f.severity === s).map((f) => `<li class="issue" id="issue-${f.n}">${record(f, `<h4 class="issue__title">${text(f.title)}</h4>${kindLabel(f) ? `<span class="chip">${esc(kindLabel(f))}</span>` : ""}${where(f)}`)}</li>`).join("")}</ol></section>`
+      )
+      .join("");
+  const own = issues.filter((f) => !leftBehind(f));
+  const behind = issues.filter(leftBehind);
+  const behindHtml = behind.length
+    ? `<h2 class="section-h" id="left-behind">Left behind</h2><p class="byline">What the change didn’t touch but should have: stale docs, copy and callers, and data from older versions.</p>${groups(behind, "lb-")}`
+    : "";
   const counts = SEVERITIES.map((s) => {
     const n = bySeverity(s).length;
-    return `<div><dt>${GROUP[s]}</dt><dd class="mono">${n ? `<a href="#${s}">${n}</a>` : n}</dd></div>`;
+    const to = own.some((f) => f.severity === s) ? s : `lb-${s}`;
+    return `<div><dt>${GROUP[s]}</dt><dd class="mono">${n ? `<a href="#${to}">${n}</a>` : n}</dd></div>`;
   }).join("");
   const list = (items) => `<ul>${items.map((s) => `<li>${text(s)}</li>`).join("")}</ul>`;
   const notes = [
@@ -267,6 +283,7 @@ export function renderOverview(r, base) {
     ["Head commit", `<span class="mono inst">${short(r.headSha)}</span>`],
     ["Files reviewed", `<span class="mono">all ${r.files.length}${r.parts > 1 ? `, in ${r.parts} parts` : ""}</span>`],
     ...(linesSaved(r) ? [["Lean", `<span class="mono">about −${plural(linesSaved(r), "line")} possible</span>`]] : []),
+    ...(r.mentions?.length ? [["Beyond the diff", `<span class="mono">${plural(r.mentions.length, "name")} still used elsewhere, checked</span>`]] : []),
     ...(r.assumed_load ? [["Judged for", text(r.assumed_load)]] : []),
     ["Intensity", INTENSITY[r.intensity]],
     ["Lines changed", stats(r.additions, r.deletions)],
@@ -287,7 +304,7 @@ export function renderOverview(r, base) {
     body: `<main id="main" class="container page review"><div class="review__main">
 <header class="head"><h1>${esc(r.title)}</h1>${byline(r)}<p class="lede">${text(r.summary)}</p></header>
 <section class="panel verdict" aria-label="Verdict"><div class="verdict__top"><h2 class="verdict__value is-${v}">${READY[v]}</h2><p class="verdict__why">${text(r.verdict.reasoning)}</p></div><dl class="counts">${counts}</dl></section>
-${walkthrough}<h2 class="section-h">Issues</h2>${groups || `<p class="empty">No issues found in the ${r.files.length} files reviewed.</p>`}
+${walkthrough}<h2 class="section-h">Issues</h2>${groups(own, "") || `<p class="empty">No issues found in the ${r.files.length} files reviewed.</p>`}${behindHtml}
 ${questions}${looseEnds}${notes.length ? `<div class="panel notes${notes.length > 1 ? " notes--two" : ""}">${notes.join("")}</div>` : ""}
 ${r.actions ? actionsPanel(r, issues) : ""}</div><aside class="rail" aria-label="About this pull request"><dl class="panel facts">${facts.map(([k, val]) => `<div><dt>${k}</dt><dd>${val}</dd></div>`).join("")}</dl>
 <section class="panel commits" aria-labelledby="commits-h"><h2 id="commits-h">Commits</h2><ol>${commits}</ol></section></aside></main>`,

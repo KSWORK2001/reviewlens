@@ -26,13 +26,24 @@ What to check, most important first: is it correct, is it safe, does it hold und
 - lean: code that shouldn't exist or should be smaller. delete: dead code, unused options, speculative features. reuse: the repo already has this helper (name it). stdlib: the standard library or platform already does it, or a new dependency for a few lines. yagni: an abstraction with one implementation, config nobody sets. merge: near-copies that must change together. split: one function doing unrelated jobs, so it's hard to read or test; split by job, never by line count. For a lean issue, lines_saved is about how many lines its fix removes; null for other kinds.
 - Ready to ship: backward compatibility, migrations, docs. (kind: other)
 
+Failure modes to hunt in the code the change adds or edits. They cause many real bugs and are easy to read past:
+- errors dropped: \`unwrap_or_default\`, \`.ok()\`, \`flatten()\` over results, an empty \`catch\`, \`|| true\`, an unchecked result from a delete, write or spawn, and failures that leave nothing in the log.
+- destructive file work: deleting, moving or overwriting through a symlink, outside the folder it's meant for, or at a path built from data.
+- concurrency: check-then-act across an await, a lock or a process (two callers both append, create or download the same thing), a lock taken before a fast path that doesn't need it, the same work done twice at once.
+- state: shared or cached state not reset when what it belongs to changes (one item's error sticking to the next), and a status that hides a failure (a file that's present but failed to load, shown as ready).
+- upgrades: settings, files and data that older versions saved. Are they migrated, cleaned up, or now silently ignored?
+
+What the change left behind. For everything it removes, renames or changes the meaning of (a feature, function, command, setting, file, page, label, size or count), find what still describes the old version: docs, comments, UI copy and illustrations, tests, config, help text and other callers. Check the untouched lines of the full files you have, and <repo_mentions> for the rest of the repository. A stale mention is an issue with scope left_behind, at the file and line of the mention; an issue in what the change adds or edits has scope in_diff. A mention that is still right, like a changelog, a migration or a test that the old thing is gone, is not an issue.
+
+Each issue also has a category, what the problem harms (security, stability, data, correctness, performance or maintainability), and an effort: quick_win (a small fix with a real payoff), heavy_lift (a bigger fix that's still worth it) or low_value (worth knowing, not worth much time).
+
 Every issue needs a concrete case: this input or situation leads to this wrong result. No case, no issue. Re-read the lines first: check the caller exists, the value can really be empty, the code really is unused. A shortcut marked with a \`shortcut:\` comment that names its limit is a decision, not an issue, unless the expected load already crosses that limit. Propose the smallest fix that works, and prefer fixes that delete code; never add layers, frameworks or config the problem doesn't need. No vague worries and no "consider".
 
 Severity is the real effect, and not everything is critical:
 - critical (must fix): bugs, security holes, data loss, broken features, anything that breaks at the expected load.
 - important (should fix): risky code without a test, real slowness, design problems, duplication, a function that mixes jobs, code that shouldn't exist, missing pieces, poor error handling.
 - minor (nice to have): small speedups, shorter forms, style, docs polish.
-Report only real issues, each once. How many and how small depends on the intensity, at the end.
+Report only real issues, each once. At every intensity, report every real bug, risk, failure mode and left-behind mention that would mislead someone; the intensity, at the end, only decides how many minor issues and style points join them.
 
 How to write. The reader is a busy developer who has to review this change, hasn't read the code yet, and wants to understand it well enough to discuss it with the author. Use plain English: short sentences, everyday words, no jargon or buzzwords. Name things the way the code names them, in backticks. Say what breaks and when, and nothing else: no background, no hedging, no second example. Don't repeat the PR description. Stay under these word limits; they are hard limits:
 - summary: what the pull request does, 35 words at most.
@@ -74,6 +85,9 @@ const SCHEMA = obj({
   issues: list(
     obj({
       severity: { type: "string", enum: ["critical", "important", "minor"] },
+      scope: { type: "string", enum: ["in_diff", "left_behind"], description: "in_diff: in what the change adds or edits; left_behind: something it didn't touch but should have" },
+      category: { type: "string", enum: ["security", "stability", "data", "correctness", "performance", "maintainability"] },
+      effort: { type: "string", enum: ["quick_win", "heavy_lift", "low_value"] },
       kind: { type: "string", enum: ["bug", "risk", "scale", "test", "speed", "lean", "other"] },
       lines_saved: { ...nullableInt, description: "Lean issues: about how many lines the fix removes; null otherwise" },
       title: str("12 words at most"),
@@ -206,14 +220,24 @@ ${clip(pr.body || "(none)", 20_000)}
 </description>
 ${pr.looseEnds?.length ? `\n<loose_ends>\n${clip(pr.looseEnds.map((n) => `#${n.id} (noted ${n.createdAt.slice(0, 10)}): ${n.text}`).join("\n"), 20_000)}\n</loose_ends>\n` : ""}`;
 
+// Where the rest of the repository still mentions what the change removed or edited (from search.js), at most this much.
+const MENTIONS = 30_000;
+const mentionBlock = (ms) =>
+  `\n<repo_mentions>\n${clip(
+    `Where the repository at the head commit still mentions names this change removed or edited, outside the changed files:\n${ms
+      .map((m) => `${m.why} \`${m.term}\` (in ${m.files.slice(0, 3).join(", ")}):\n${m.hits.map((h) => `  ${h.file}:${h.line}: ${h.text}`).join("\n")}\n`)
+      .join("")}`,
+    MENTIONS
+  )}</repo_mentions>\n`;
+
 // The change as one or more prompts under BUDGET each, so every file is reviewed however big the change is.
 // Each file's diff stays with its full new version when both fit; a diff too big for one prompt is split into pieces.
 export function buildPrompts(pr, contents = {}) {
   // Each prompt gets every commit's message and file list, a quarter of the budget at most, and the header.
-  // What's left is room for the files; 1,000 more is for the part note and tags.
+  // What's left, less room for the repo mentions, is for the files; 1,000 more is for the part note and tags.
   const files = (c) => c.files.map((f) => `${f.filename} (+${f.additions} -${f.deletions})`).join("\n");
   const commits = clip(pr.commits.map((c) => commitBlock(c, pr.commits.length === 1 ? "(same as combined diff)\n" : `Files: ${files(c)}\n`)).join(""), BUDGET / 4);
-  const room = BUDGET - header(pr).length - commits.length - 1_000;
+  const room = BUDGET - header(pr).length - commits.length - (pr.mentions?.length ? MENTIONS + 200 : 0) - 1_000;
   const units = [];
   for (const f of pr.files) {
     const head = `--- ${f.filename} (${f.status}, +${f.additions} -${f.deletions})\n`;
@@ -221,37 +245,47 @@ export function buildPrompts(pr, contents = {}) {
     const full = text == null ? "" : `<file path="${f.filename}">\n${numbered(text)}\n</file>\n\n`;
     if (!f.patch) {
       // No text diff: binary, or too big for GitHub to diff. The full file, when there is one, is what gets reviewed.
-      units.push({ diff: `${head}(no text diff${text == null ? ": binary or unreadable" : "; the full file is in full_files"})\n\n`, full: "" });
+      units.push({ file: f.filename, diff: `${head}(no text diff${text == null ? ": binary or unreadable" : "; the full file is in full_files"})\n\n`, full: "" });
       // A file too big for one part is split, and every piece keeps its own tag, so issues in it can name the file.
       const pieces = text == null ? [] : splitLines(numbered(text), room - f.filename.length - 100);
       pieces.forEach((piece, i) => {
         const part = pieces.length > 1 ? ` part="${i + 1} of ${pieces.length}"` : "";
-        units.push({ diff: "", full: `<file path="${f.filename}"${part}>\n${piece.replace(/\n$/, "")}\n</file>\n\n` });
+        units.push({ file: f.filename, diff: "", full: `<file path="${f.filename}"${part}>\n${piece.replace(/\n$/, "")}\n</file>\n\n` });
       });
       continue;
     }
     const pieces = splitPatch(f.patch, room - head.length - 100).map((p, i, all) => `${head.trimEnd()}${all.length > 1 ? ` (part ${i + 1} of ${all.length})` : ""}\n${p}\n\n`);
     // Full-file context rides along only when it fits next to the whole diff; otherwise the diff alone is reviewed.
-    if (pieces.length === 1 && pieces[0].length + full.length <= room) units.push({ diff: pieces[0], full });
-    else for (const diff of pieces) units.push({ diff, full: "" });
+    if (pieces.length === 1 && pieces[0].length + full.length <= room) units.push({ file: f.filename, diff: pieces[0], full });
+    else for (const diff of pieces) units.push({ file: f.filename, diff, full: "" });
   }
 
   const batches = [];
   for (const u of units) {
     const last = batches.at(-1);
-    if (last && last.size + u.diff.length + u.full.length <= room) Object.assign(last, { diff: last.diff + u.diff, full: last.full + u.full, size: last.size + u.diff.length + u.full.length });
-    else batches.push({ ...u, size: u.diff.length + u.full.length });
+    if (last && last.size + u.diff.length + u.full.length <= room) {
+      Object.assign(last, { diff: last.diff + u.diff, full: last.full + u.full, size: last.size + u.diff.length + u.full.length });
+      last.files.add(u.file);
+    } else batches.push({ diff: u.diff, full: u.full, size: u.diff.length + u.full.length, files: new Set([u.file]) });
   }
-  if (!batches.length) batches.push({ diff: "", full: "", size: 0 });
+  if (!batches.length) batches.push({ diff: "", full: "", size: 0, files: new Set() });
 
+  // Each name's mentions go to the first part holding a file it came from, and each mentioning line goes to one
+  // part only (two removed names can share a line), so no two parts report the same leftover.
+  const given = new Set();
   return batches.map((b, i) => {
+    const mine = (pr.mentions ?? [])
+      .filter((m) => m.files.some((f) => b.files.has(f)))
+      .map((m) => ({ ...m, hits: m.hits.filter((h) => !given.has(`${h.file}:${h.line}`)) }))
+      .filter((m) => m.hits.length);
+    for (const m of mine) for (const h of m.hits) given.add(`${h.file}:${h.line}`);
     const prompt = `${header(pr)}${batches.length > 1 ? `\nThis change is too big for one review, so it's split into ${batches.length} parts by file. This is part ${i + 1}: review only the files in it, and say nothing about the files you can't see.\n` : ""}
 <full_files>
 ${b.full || "(not available)\n"}</full_files>
 
 <combined_diff>
 ${b.diff}</combined_diff>
-`;
+${mine.length ? mentionBlock(mine) : ""}`;
     // A change reviewed in one part also gets each commit's own diff, when they fit. (One commit's diff is the combined diff.)
     const diffs = pr.commits.length > 1 && batches.length === 1 ? pr.commits.map((c) => commitBlock(c, fileDiffs(c.files))).join("") : "";
     return prompt + (diffs && prompt.length + diffs.length <= BUDGET ? diffs : commits);
@@ -259,8 +293,8 @@ ${b.diff}</combined_diff>
 }
 // How hard the review pushes. The user picks one in the plugin's settings.
 export const INTENSITIES = {
-  chill: `Intensity: chill. Report only what a careful reviewer would block on or clearly ask to change: critical and important issues, five at most. Skip minor issues, style and naming. Where code is merely unusual, assume it's on purpose. Ask at most three questions.`,
-  moderate: `Intensity: moderate. Report critical and important issues, and minor ones only when they're worth the author's time. A few important issues beat many small ones. Ask up to five questions.`,
+  chill: `Intensity: chill. Report what a careful reviewer would block on or clearly ask to change. Skip minor issues, style and naming, except mentions the change left stale. Where code is merely unusual, assume it's on purpose. Ask at most three questions.`,
+  moderate: `Intensity: moderate. Report every critical and important issue, and minor ones when they're worth the author's time. Ask up to five questions.`,
   assertive: `Intensity: assertive. Be thorough and skeptical. Report every real issue, minor ones included: naming, readability, duplication, missing tests and docs, small speedups, anything inconsistent with the surrounding code. Challenge design choices that have a simpler alternative. Ask up to eight questions.`,
 };
 

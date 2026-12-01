@@ -9,7 +9,8 @@ In a Claude Code session, type **`/reviewlens`** and ReviewLens will:
    - **Ready to merge?** Yes, with fixes, or no, and why, in a sentence or two.
    - **What it does**, in a sentence or two, and **How it works**, a file-by-file walkthrough in reading order.
    - **Strengths:** what's done well, specifically.
-   - **Issues**, numbered and grouped as Critical (must fix), Important (should fix) and Minor (nice to have). Each says where it is (`file:line`), what's wrong, why it matters and how to fix it, and what kind of problem it is, using [ponytail](https://github.com/DietrichGebert/ponytail)'s review checks: a bug, a risk (security or data loss), scale (fine for one user, wrong for many), a missing test, speed, or lean (code to delete, reuse, replace with the standard library, merge or split). Lean issues say about how many lines the fix removes, and the review adds them up.
+   - **Issues**, numbered and grouped as Critical (must fix), Important (should fix) and Minor (nice to have). Each says where it is (`file:line`), what's wrong, why it matters and how to fix it, and what kind of problem it is, using [ponytail](https://github.com/DietrichGebert/ponytail)'s review checks: a bug, a risk (security or data loss), scale (fine for one user, wrong for many), a missing test, speed, or lean (code to delete, reuse, replace with the standard library, merge or split). Lean issues say about how many lines the fix removes, and the review adds them up. Each also says what it harms (security, stability, data integrity, correctness, performance or maintainability) and the effort to fix it (quick win, heavy lift or low value). The review hunts the failure modes that are easy to read past: dropped errors, deletes through symlinks, check-then-act races, state that isn't reset, statuses that hide a failure, and data older versions saved.
+   - **Left behind:** what the change didn't touch but should have, like docs, comments, UI copy and illustrations, tests, config and callers that still describe what it removed or renamed. ReviewLens searches the rest of the repository at the head commit for the names the change removed and the functions it edited, and shows the reviewer where they're still mentioned.
    - **Judged for:** the load it assumed when judging scale, like one person running a CLI or many users of a web API.
    - **Questions for the author**, each tied to a `file:line`: why a design was chosen, what a case should do.
    - **Your loose ends** for that repository, and which ones this change seems to finish.
@@ -116,6 +117,7 @@ Each run reviews only pull requests that are new or have new commits, so a quiet
 | `src/actions.js`, `src/notes.js` | Posting a review, merging, changing a PR's status or opening a follow-up issue, and your loose ends |
 | `src/server.js` | The page server: serves the pages, previews what a button will do, and does it when you confirm |
 | `src/git.js` | The same for local changes, with `git` |
+| `src/search.js` | The repository beyond the change: the names a change removes and the functions it edits, searched with `git grep` in your working tree, or in a snapshot of a pull request's head fetched through `gh` (cached in `~/.reviewlens/repos`, its symlinks deleted) |
 | `src/claude-code.js`, `src/gh.js` | Claude through Claude Code (`claude -p`), and GitHub through `gh api` |
 | `src/render.js`, `src/dashboard.css` | Builds the chat review (Markdown), the GitHub review and issue text, and the dashboard and index pages (HTML, with their stylesheet) |
 
@@ -140,3 +142,11 @@ ReviewLens used to be a GitHub App that answered `/review` comments and posted i
 npm test
 claude plugin validate .
 ```
+
+To measure a prompt change on a real pull request, review it at a fixed commit (in a clone, `node src/local.js <base>`), then score the saved review against the findings you know it should make:
+
+```bash
+node scripts/bench.mjs ~/.reviewlens/<review ID>.json labels.json
+```
+
+A label is `{ "id", "title", "file", "any": [words] }`; it counts as caught when an issue in that file mentions one of the words. Keep labels for private repositories outside this repo.

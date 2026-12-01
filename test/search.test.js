@@ -1,0 +1,108 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fetchSnapshot, namesFromDiff, searchRepo } from "../src/search.js";
+import { buildPrompts } from "../src/review.js";
+import { reviewMarkdown } from "../src/render.js";
+
+const temp = (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "reviewlens-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+// A change that removes a voice feature: `voicePrint` and the word "voice" go, `ensure_model` is edited,
+// and calls.ts is deleted.
+const files = [
+  {
+    filename: "src/app.js",
+    status: "modified",
+    patch: "@@ -1,5 +1,3 @@ function ensure_model(tier) {\n-  voicePrint(user);\n-  // voice on, voice off, voice again\n-  return check(user);\n+  return check(user);\n+  newThing();",
+  },
+  { filename: "src/lib/calls.ts", status: "removed", patch: "@@ -1 +0,0 @@\n-export const x = 1;" },
+];
+
+test("names from a diff: removed identifiers and files, and the functions it edits; not words it keeps or common ones", () => {
+  const names = namesFromDiff(files);
+  const by = Object.fromEntries(names.map((n) => [n.term, n.why]));
+  assert.equal(by.voicePrint, "removed");
+  assert.equal(by.voice, "removed", "a plain word removed three times counts");
+  assert.equal(by.calls, "removed", "a deleted file's name counts");
+  assert.equal(by.ensure_model, "edited", "the hunk's function is searched for callers");
+  assert.equal(by.check, undefined, "re-added, so not removed");
+  assert.equal(by.return, undefined, "keywords never count");
+  assert.equal(by.newThing, undefined, "added names aren't searched");
+});
+
+test("search: whole-word mentions outside the changed files; a name used everywhere is a word, not a leftover", (t) => {
+  const dir = temp(t);
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Dev", "-c", "user.email=dev@example.com", ...args], { cwd: dir });
+  git("init", "-q");
+  mkdirSync(join(dir, "docs"));
+  writeFileSync(join(dir, "docs/ARCHITECTURE.md"), "The voicePrint card sits on the Voice page.\nensure_model downloads the model.\nvoicePrinter is unrelated.\n");
+  writeFileSync(join(dir, "src.js"), "voicePrint(); // still called here\n");
+  writeFileSync(join(dir, "common.txt"), "calls\n".repeat(30));
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const names = namesFromDiff(files);
+  const found = Object.fromEntries(searchRepo(dir, names, { exclude: new Set(["src.js"]) }).map((n) => [n.term, n]));
+  assert.deepEqual(found.voicePrint.hits, [{ file: "docs/ARCHITECTURE.md", line: 1, text: "The voicePrint card sits on the Voice page." }], "whole words only, and the changed file is skipped");
+  assert.equal(found.ensure_model.hits[0].line, 2);
+  assert.equal(found.calls, undefined, "30 mentions: too common to be a leftover");
+});
+
+test("a pull request's snapshot: unpacked through gh, with its symlinks deleted so nothing outside is read", (t) => {
+  const dir = temp(t);
+  const src = join(dir, "src", "o-r-abc");
+  mkdirSync(src, { recursive: true });
+  writeFileSync(join(src, "README.md"), "hello\n");
+  symlinkSync("/etc/hosts", join(src, "hosts"));
+  execFileSync("tar", ["-czf", join(dir, "snap.tgz"), "-C", join(dir, "src"), "o-r-abc"]);
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\ncat "${join(dir, "snap.tgz")}"\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => (process.env.PATH = path));
+
+  const snap = fetchSnapshot(join(dir, "cache"), { owner: "o", repo: "r", headSha: "a".repeat(40) });
+  assert.ok(existsSync(join(snap, "README.md")));
+  assert.equal(existsSync(join(snap, "hosts")), false, "the symlink is gone");
+  assert.equal(fetchSnapshot(join(dir, "cache"), { owner: "o", repo: "r", headSha: "a".repeat(40) }), snap, "cached");
+  assert.deepEqual(readdirSync(join(dir, "cache")).filter((n) => n.endsWith(".part")), []);
+  assert.ok(lstatSync(snap).isDirectory());
+});
+
+test("mentions go to one part only, and left-behind issues get their own section, numbered after the rest", () => {
+  const pr = { owner: "o", repo: "r", number: 1, title: "t", author: "a", head: "h", base: "b", body: "", commits: [], files };
+  const mentions = [{ why: "removed", term: "voicePrint", files: ["src/app.js"], hits: [{ file: "docs/ARCHITECTURE.md", line: 1, text: "The voicePrint card" }] }];
+  const prompts = buildPrompts({ ...pr, mentions });
+  assert.equal(prompts.join("").match(/<repo_mentions>/g).length, 1);
+  // Two names hitting the same line in a change split in two parts: the line is sent once.
+  const big = (name) => ({ filename: name, status: "modified", additions: 1, deletions: 1, patch: `@@ -1 +1 @@\n-old\n+${"x".repeat(250_000)}` });
+  const twoParts = buildPrompts({
+    ...pr,
+    files: [big("a.js"), big("b.js")],
+    mentions: ["a.js", "b.js"].map((f, i) => ({ why: "removed", term: `name${i}`, files: [f], hits: [{ file: "AGENTS.md", line: 33, text: "both names here" }] })),
+  });
+  assert.equal(twoParts.length, 2);
+  assert.equal(twoParts.join("").match(/AGENTS\.md:33/g).length, 1);
+  assert.match(prompts[0], /removed `voicePrint` \(in src\/app\.js\):\n {2}docs\/ARCHITECTURE\.md:1: The voicePrint card/);
+
+  const issue = (over) => ({ severity: "minor", scope: "in_diff", kind: "bug", category: "correctness", effort: "quick_win", lines_saved: null, title: "T", file: "src/app.js", start_line: null, line: 2, problem: "P.", impact: "I.", fix: "F.", replacement: "", ...over });
+  const r = {
+    ...pr, url: "https://github.com/o/r/pull/1", headSha: "a".repeat(40), summary: "S.", walkthrough: [], strengths: [], questions: [], recommendations: [],
+    looseEnds: [], looseEndsDone: [], intensity: "moderate", parts: 1, model: "m", verdict: { ready: "with_fixes", reasoning: "R." },
+    issues: [
+      issue({ scope: "left_behind", kind: "other", category: "maintainability", title: "Docs still name voicePrint", file: "docs/ARCHITECTURE.md", line: 1 }),
+      issue({ severity: "critical", title: "Cleanup follows a symlink", category: "data", effort: "heavy_lift" }),
+    ],
+  };
+  const md = reviewMarkdown(r, "file:///x");
+  assert.match(md, /### Issues \(1\)[\s\S]*1\. \*\*Cleanup follows a symlink\*\*.*· Bug · Data integrity · Heavy lift/);
+  assert.match(md, /### Left behind \(1\)\n\nWhat the change didn't touch[\s\S]*2\. \*\*Docs still name voicePrint\*\*.*· Maintainability · Quick win/);
+});

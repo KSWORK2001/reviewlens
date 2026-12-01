@@ -27,6 +27,7 @@ import { ghOctokit } from "./gh.js";
 import { openFollowUpIssue, postReview } from "./actions.js";
 import { addNote, loadNotes, removeNotes } from "./notes.js";
 import { reviewServer } from "./server.js";
+import { repoMentions } from "./search.js";
 
 const DIR = process.env.DATA_DIR ?? join(homedir(), ".reviewlens");
 const INDEX = join(DIR, "reviews.json");
@@ -137,6 +138,7 @@ async function reviewOne(arg, { intensity }) {
   const changes = pr ? await collectPullRequest(ghOctokit(), pr) : collectLocalChanges(process.cwd(), arg);
   if (!changes.files.length) return console.log(`Nothing to review: no changes against \`${changes.base}\`.`);
   console.error(`Reviewing ${changes.files.length} changed files with Claude Code, ${intensity} intensity. A big change takes a few minutes…`);
+  changes.mentions = repoMentions(changes, join(DIR, "repos"));
   const r = await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${changes.owner}/${changes.repo}`) });
   const id = randomUUID();
   const page = await save(r, id, await pages());
@@ -165,7 +167,9 @@ async function reviewRequested({ intensity }) {
         continue;
       }
       console.error(`Reviewing ${key}…`);
-      const r = await reviewChanges(await collectPullRequest(octokit, target), { intensity, looseEnds: await notesFor(`${owner}/${repo}`) });
+      const changes = await collectPullRequest(octokit, target);
+      changes.mentions = repoMentions(changes, join(DIR, "repos"));
+      const r = await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${owner}/${repo}`) });
       const id = randomUUID();
       const done = r.looseEndsDone.length ? `, finishes loose ends ${r.looseEndsDone.map((n) => `#${n.id}`).join(" ")}` : "";
       console.log(`- ${key} "${r.title}": ${r.verdict.ready.replace("_", " ")}, ${r.issues.length} issues, ${r.questions.length} questions${done} → ${await save(r, id, web)} (review ID ${id})`);
