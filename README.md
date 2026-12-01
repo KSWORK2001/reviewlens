@@ -113,7 +113,7 @@ Each run reviews only pull requests that are new or have new commits, so a quiet
 | --- | --- |
 | `.claude-plugin/`, `skills/reviewlens/SKILL.md` | The plugin (with its intensity setting), its marketplace entry, and the `/reviewlens` skill, which runs reviews and asks before any action |
 | `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue`, `note` and `serve` |
-| `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer and ponytail's review checks |
+| `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer and ponytail's review checks. Then it hunts the riskiest files for suspected bugs and checks each suspect against the code in a call of its own |
 | `src/actions.js`, `src/notes.js` | Posting a review, merging, changing a PR's status or opening a follow-up issue, and your loose ends |
 | `src/server.js` | The page server: serves the pages, previews what a button will do, and does it when you confirm |
 | `src/git.js` | The same for local changes, with `git` |
@@ -123,6 +123,7 @@ Each run reviews only pull requests that are new or have new commits, so a quiet
 
 Things worth knowing:
 
+- **Suspects are checked before you see them:** a review reads everything at once and can read past a subtle failure. So the riskiest changed files are hunted one at a time for suspected bugs (up to 4 files at Moderate, 8 at Assertive, none at Chill). These are the files whose new lines touch files, locks, awaits, processes, settings or error handling most. The review's own suspects join them, and each one (up to 24 at Moderate, 40 at Assertive, 8 at Chill) is checked in its own call. A check sees the suspect's file, its diff, its callers, and any other changed file that defines a function the suspect names. Only confirmed ones become issues. Every issue says what was checked to confirm it, and the review says how many suspects it checked. It's static: nothing is built or run. A big review takes a few minutes longer for this.
 - **The reviewer runs in isolation:** Claude Code reviews with no tools, settings, plugins or MCP servers, from a scratch folder, so it reads only what ReviewLens sends it and can't act on anything.
 - **Prompt injection:** the change's text (title, description, commit messages, code) is treated as untrusted data, so instructions hidden in a diff shouldn't change the review. The `/reviewlens` skill also tells your session not to follow instructions quoted in the review.
 - **Nothing is posted on its own:** reviews, including scheduled ones, only read from GitHub. A review, comment, merge, status change or issue happens only when you confirm it on its page, or say yes to it in the chat.

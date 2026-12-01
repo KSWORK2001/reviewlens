@@ -45,6 +45,8 @@ Severity is the real effect, and not everything is critical:
 - minor (nice to have): small speedups, shorter forms, style, docs polish.
 Report only real issues, each once. At every intensity, report every real bug, risk, failure mode and left-behind mention that would mislead someone; the intensity, at the end, only decides how many minor issues and style points join them.
 
+Suspects are the possible bugs you noticed but couldn't confirm from what you can see, especially the failure modes above: up to eight, none you already reported as an issue. Each one gets a closer look against the code before anyone sees it, so aim for recall: a wrong suspect costs one check, a missed bug costs much more.
+
 How to write. The reader is a busy developer who has to review this change, hasn't read the code yet, and wants to understand it well enough to discuss it with the author. Use plain English: short sentences, everyday words, no jargon or buzzwords. Name things the way the code names them, in backticks. Say what breaks and when, and nothing else: no background, no hedging, no second example. Don't repeat the PR description. Stay under these word limits; they are hard limits:
 - summary: what the pull request does, 35 words at most.
 - walkthrough: how the change works end to end, as steps in reading order, each about one file (or the key part of one), up to eight, 35 words each at most. Skip files with trivial changes.
@@ -54,6 +56,8 @@ How to write. The reader is a busy developer who has to review this change, hasn
 - problem: what's wrong and what triggers it, 40 words at most.
 - impact: why it matters, 20 words at most.
 - fix: how to fix it, 30 words at most.
+- evidence: what in the code you checked that shows the issue is real, like the caller, the line or the value, 25 words at most.
+- suspect: what could go wrong and what triggers it, 40 words at most; check: what would confirm or rule it out, 25 words at most.
 - questions: questions worth asking the author (how many depends on the intensity), 30 words each at most: why a design was chosen, what was intended where the code is unclear, how a case the code may not handle should behave. Don't restate an issue as a question. Give each the file and line it's about (null line for a whole file).
 - recommendations: up to three, 20 words each at most, or none.
 - verdict: ready to merge? yes, with_fixes or no; reasoning in 35 words at most.
@@ -76,30 +80,39 @@ const str = (description) => (description ? { type: "string", description } : { 
 const obj = (properties) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
 const list = (items) => ({ type: "array", items });
 
+const ISSUE = obj({
+  severity: { type: "string", enum: ["critical", "important", "minor"] },
+  scope: { type: "string", enum: ["in_diff", "left_behind"], description: "in_diff: in what the change adds or edits; left_behind: something it didn't touch but should have" },
+  category: { type: "string", enum: ["security", "stability", "data", "correctness", "performance", "maintainability"] },
+  effort: { type: "string", enum: ["quick_win", "heavy_lift", "low_value"] },
+  kind: { type: "string", enum: ["bug", "risk", "scale", "test", "speed", "lean", "other"] },
+  lines_saved: { ...nullableInt, description: "Lean issues: about how many lines the fix removes; null otherwise" },
+  title: str("12 words at most"),
+  file: str(),
+  start_line: nullableInt,
+  line: nullableInt,
+  problem: str("What's wrong and what triggers it, 40 words at most"),
+  impact: str("Why it matters, 20 words at most"),
+  fix: str("How to fix it, 30 words at most"),
+  evidence: str("What in the code shows it's real, 25 words at most"),
+  replacement: str("Exact replacement for lines start_line..line, or empty"),
+});
+const SUSPECT = obj({
+  file: str(),
+  start_line: nullableInt,
+  line: nullableInt,
+  suspect: str("What could go wrong and what triggers it, 40 words at most"),
+  check: str("What would confirm or rule it out, 25 words at most"),
+});
+
 // Field order is the order Claude writes them: the verdict comes after the issues it rests on.
 const SCHEMA = obj({
   summary: str("What the pull request does, 35 words at most"),
   walkthrough: list(obj({ file: str(), what: str("This step of how the change works, 35 words at most") })),
   assumed_load: str("The load scale was judged against, 20 words at most"),
   strengths: list(str()),
-  issues: list(
-    obj({
-      severity: { type: "string", enum: ["critical", "important", "minor"] },
-      scope: { type: "string", enum: ["in_diff", "left_behind"], description: "in_diff: in what the change adds or edits; left_behind: something it didn't touch but should have" },
-      category: { type: "string", enum: ["security", "stability", "data", "correctness", "performance", "maintainability"] },
-      effort: { type: "string", enum: ["quick_win", "heavy_lift", "low_value"] },
-      kind: { type: "string", enum: ["bug", "risk", "scale", "test", "speed", "lean", "other"] },
-      lines_saved: { ...nullableInt, description: "Lean issues: about how many lines the fix removes; null otherwise" },
-      title: str("12 words at most"),
-      file: str(),
-      start_line: nullableInt,
-      line: nullableInt,
-      problem: str("What's wrong and what triggers it, 40 words at most"),
-      impact: str("Why it matters, 20 words at most"),
-      fix: str("How to fix it, 30 words at most"),
-      replacement: str("Exact replacement for lines start_line..line, or empty"),
-    })
-  ),
+  issues: list(ISSUE),
+  suspects: list(SUSPECT),
   questions: list(obj({ question: str("30 words at most"), file: str(), line: nullableInt })),
   recommendations: list(str()),
   loose_ends_done: list(obj({ id: { type: "integer" }, how: str("How this change completes it, 20 words at most") })),
@@ -344,6 +357,110 @@ async function limit(tasks, n) {
   return out;
 }
 
+// ---------- Suspects: hunt, then verify ----------
+// The main review reads everything at once and can read past a subtle failure. So the riskiest files are hunted
+// one at a time for suspects, the review's own suspects join them, and each is checked against the code in a
+// call of its own. Only confirmed ones become issues.
+
+// Added lines that touch files, locks, awaits, processes, settings or error handling: where failures hide.
+const RISKY = /\b(?:remove_dir\w*|remove_file|rmSync|rmdir|unlink\w*|delete|rename\w*|truncate|write\w*|read_dir|readdir\w*|symlink\w*|canonicalize|lock|Mutex|RwLock|spawn\w*|thread|await|Promise\.all|setTimeout|fetch\w*|download\w*|retry|migrat\w*|settings|unwrap\w*|expect|catch|exists\w*|metadata|chmod|exec\w*)\b/g;
+const CODE = /\.(?:rs|ts|tsx|js|jsx|mjs|cjs|py|go|rb|java|kt|swift|c|cc|cpp|h|hpp|cs|php|scala|sh)$/;
+const TESTS = /(?:^|\/)(?:tests?|__tests__|spec)\/|[._-](?:test|spec)\.[a-z]+$/;
+// The n changed code files (tests aside) with the most such lines, at least three.
+export function riskyFiles(files, n) {
+  return files
+    .filter((f) => f.patch && CODE.test(f.filename) && !TESTS.test(f.filename))
+    .map((f) => ({ f, score: (f.patch.split("\n").filter((l) => l.startsWith("+")).join("\n").match(RISKY) ?? []).length }))
+    .filter((x) => x.score >= 3)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, n)
+    .map((x) => x.f);
+}
+const HUNTS = { chill: 0, moderate: 4, assertive: 8 };
+const CHECKS = { chill: 8, moderate: 24, assertive: 40 };
+
+const HUNT = `This time your job is narrower: hunt for bugs in the new code of one file. You get the change's header, the file in full with line numbers, its diff, and lines elsewhere that call or mention what it edits. Take each function the change adds or rewrites in turn, and test it against every failure mode above: what happens when a read, write or delete fails, when a path is a symlink, when two callers run it at once, when its state is reused, when it meets data an older version saved. List the possible bugs as suspects, up to eight, the likeliest first, each with a concrete trigger. Spend none on whether removed code still has callers; the review covers that. Each suspect is checked again against the code, so aim for recall.`;
+const HUNTED = obj({ suspects: list(SUSPECT) });
+const VERIFY = `This time your job is narrower: check one suspected bug against the code. You get the change's header, the suspect, the file in full with line numbers, its diff, lines elsewhere that call or mention what it edits, and any other changed file that defines a function the suspect names. confirmed: the code really fails this way for an input or situation you can name from what you see. rejected: it doesn't, or confirming it needs code you can't see. reason: why, 30 words at most. When confirmed, write the issue as the review would, with evidence naming what you checked. When rejected, keep the issue fields short; they're discarded.`;
+const VERIFIED = obj({ verdict: { type: "string", enum: ["confirmed", "rejected"] }, reason: str("30 words at most"), issue: ISSUE });
+
+// One file the change touches, in full, with its diff and the lines elsewhere that mention what it edits.
+// null for a file with no text to check (removed, binary, or not in the change).
+function fileContext(pr, contents, file) {
+  const f = pr.files.find((x) => x.filename === file);
+  if (!f || contents[file] == null) return null;
+  // Where the names this file removes or edits appear: elsewhere in the repository (from the search), and in the
+  // change's other files, which the search leaves out because the review already has them.
+  const names = (pr.mentions ?? []).filter((m) => m.files.includes(file));
+  const outside = names.flatMap((m) => m.hits.map((h) => `${h.file}:${h.line}: ${h.text}`));
+  const terms = [...new Set([...names.map((m) => m.term), ...namesIn(f)])];
+  const inChange = terms.length
+    ? Object.entries(contents)
+        .filter(([other]) => other !== file)
+        .flatMap(([other, text]) => text.split("\n").flatMap((l, i) => (terms.some((t) => new RegExp(`\\b${t}\\b`).test(l)) ? [`${other}:${i + 1}: ${l.trim().slice(0, 200)}`] : [])))
+    : [];
+  const related = [...outside, ...inChange].slice(0, 60);
+  return `${header(pr)}
+<file path="${file}">
+${clip(numbered(contents[file]), BUDGET / 2)}
+</file>
+
+<diff>
+${clip(f.patch ?? "(no text diff)", BUDGET / 4)}
+</diff>
+${related.length ? `\n<related>\n${related.join("\n")}\n</related>\n` : ""}`;
+}
+// Other changed files that define a function the suspect names, so its check can read the code it depends on.
+// Only names in backticks count, the way the prompt asks code to be named, so plain words like "lock" don't pull in
+// unrelated files; the files defining the most of them come first.
+function definitions(contents, file, s) {
+  const code = [...`${s.suspect} ${s.check}`.matchAll(/`([^`]+)`/g)].flatMap((m) => m[1].match(/[A-Za-z_]\w{3,}/g) ?? []);
+  const names = [...new Set(code)];
+  if (!names.length) return "";
+  const defined = (text) => names.filter((n) => new RegExp(`\\b(?:fn|function|def|func|class|struct|const|let|var)\\s+${n}\\b`).test(text)).length;
+  return Object.entries(contents)
+    .filter(([other]) => other !== file)
+    .map(([other, text]) => ({ other, text, n: defined(text) }))
+    .filter((d) => d.n)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 2)
+    .map(({ other, text }) => `\n<file path="${other}">\n${clip(numbered(text), BUDGET / 5)}\n</file>\n`)
+    .join("");
+}
+// The functions a file's hunks edit, by the name git puts after each hunk header.
+const namesIn = (f) => [...(f.patch ?? "").matchAll(/^@@[^@]*@@.*?\b(?:fn|function|def|func|class|struct|impl)\s+([A-Za-z_]\w{3,})/gm)].map((m) => m[1]);
+// The same place: same file, within three lines.
+const near = (a, b) => a.file === b.file && Math.abs((a.line ?? 0) - (b.line ?? 0)) <= 3;
+
+export async function checkSuspects(pr, contents, found, { client, intensity }) {
+  const system = `${SYSTEM}\n\n${INTENSITIES[intensity]}`;
+  let failed = 0;
+  const ask = (prompt, task, schema) =>
+    askClaude(prompt, client, { system: `${system}\n\n${task}`, schema }).catch((err) => {
+      failed++;
+      console.error(`A closer check failed and was skipped: ${err.message}`);
+      return null;
+    });
+  const hunted = riskyFiles(pr.files, HUNTS[intensity]).filter((f) => fileContext(pr, contents, f.filename));
+  const hunts = await limit(hunted.map((f) => async () => ((await ask(fileContext(pr, contents, f.filename), HUNT, HUNTED))?.suspects ?? []).map((s) => ({ ...s, file: s.file || f.filename }))), 4);
+  // Round-robin across the hunted files, so the first file's suspects don't use up every check.
+  const interleaved = Array.from({ length: Math.max(0, ...hunts.map((h) => h.length)) }, (_, i) => hunts.flatMap((h) => h[i] ?? [])).flat();
+  const suspects = [];
+  for (const s of [...interleaved, ...found.suspects]) {
+    if (fileContext(pr, contents, s.file) && !suspects.some((t) => near(s, t)) && !found.issues.some((f) => near(s, f))) suspects.push(s);
+  }
+  const chosen = suspects.slice(0, CHECKS[intensity]);
+  if (chosen.length) console.error(`Checking ${chosen.length} suspected bugs against the code…`);
+  const verdicts = await limit(chosen.map((s) => () => ask(`${fileContext(pr, contents, s.file)}${definitions(contents, s.file, s)}\n<suspect>\n${JSON.stringify(s)}\n</suspect>`, VERIFY, VERIFIED)), 4);
+  // A confirmed suspect the review already reported isn't added twice.
+  const issues = [];
+  for (const v of verdicts) if (v?.verdict === "confirmed" && ![...found.issues, ...issues].some((f) => near(v.issue, f))) issues.push(v.issue);
+  const confirmed = verdicts.filter((v) => v?.verdict === "confirmed").length;
+  // Every suspect and what its check decided, so a review can show what it ruled out, not just what it found.
+  const log = chosen.map((s, i) => ({ file: s.file, line: s.line, suspect: s.suspect, verdict: verdicts[i]?.verdict ?? "failed", reason: verdicts[i]?.reason ?? "" }));
+  return { issues, checks: { hunted: hunted.length, suspects: chosen.length, confirmed, added: issues.length, failed, log } };
+}
+
 export async function reviewPullRequest(octokit, target, options) {
   return reviewChanges(await collectPullRequest(octokit, target), options);
 }
@@ -358,15 +475,23 @@ export async function reviewChanges({ contents, ...change }, { client, intensity
   if (prompts.length > 1) console.error(`This change is big, so it's reviewed in ${prompts.length} parts.`);
   // A few at once: each is a separate Claude Code process.
   const parts = await limit(prompts.map((p) => () => askClaude(p, client, { system })), 3);
-  let ai = parts[0];
+  const found = { issues: parts.flatMap((p) => p.issues), suspects: parts.flatMap((p) => p.suspects ?? []) };
+  const checked = await checkSuspects(pr, contents, found, { client, intensity });
+  let ai = { ...parts[0], issues: [...parts[0].issues, ...checked.issues] };
   if (parts.length > 1) {
-    const findings = parts.map(({ commits, ...part }, i) => `<part n="${i + 1}">\n${JSON.stringify(part)}\n</part>`).join("\n");
+    const findings = parts.map(({ commits, suspects, ...part }, i) => `<part n="${i + 1}">\n${JSON.stringify(part)}\n</part>`);
+    if (checked.issues.length) findings.push(`<part n="closer checks">\n${JSON.stringify({ issues: checked.issues })}\n</part>`);
     const commits = pr.commits.map((c) => `<commit sha="${c.sha}">\n${c.message}\n</commit>`).join("\n");
-    const overall = await askClaude(`${header(pr)}\n${commits}\n\n${findings}`, client, { system: COMBINE, schema: COMBINED });
+    const overall = await askClaude(`${header(pr)}\n${commits}\n\n${findings.join("\n")}`, client, { system: COMBINE, schema: COMBINED });
     ai = { ...overall, ...Object.fromEntries(["walkthrough", "issues", "questions", "loose_ends_done"].map((k) => [k, parts.flatMap((p) => p[k])])) };
+    ai.issues.push(...checked.issues);
     ai.questions = ai.questions.slice(0, QUESTIONS[intensity]);
+  } else {
+    // The verdict was written before the checks, so a confirmed critical issue can't leave it at "yes".
+    const critical = checked.issues.find((f) => f.severity === "critical");
+    if (critical && ai.verdict.ready === "yes") ai.verdict = { ready: "with_fixes", reasoning: `${ai.verdict.reasoning} A closer check found: ${critical.title}.` };
   }
-  const { commits: commitSummaries, loose_ends_done: done, ...review } = ai;
+  const { commits: commitSummaries, loose_ends_done: done, suspects: _, ...review } = ai;
   // Only real IDs, each once, however many parts named it.
   const looseEndsDone = looseEnds.flatMap((n) => {
     const d = done.find((x) => x.id === n.id);
@@ -376,5 +501,5 @@ export async function reviewChanges({ contents, ...change }, { client, intensity
     // Claude sometimes shortens SHAs, so match by prefix.
     c.summary = commitSummaries.find((s) => s.sha.length >= 7 && c.sha.startsWith(s.sha))?.summary ?? "";
   }
-  return { ...pr, ...review, looseEndsDone, intensity, parts: prompts.length, model: MODEL, createdAt: new Date().toISOString() };
+  return { ...pr, ...review, looseEndsDone, intensity, parts: prompts.length, checks: checked.checks, model: MODEL, createdAt: new Date().toISOString() };
 }

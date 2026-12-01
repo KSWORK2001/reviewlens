@@ -15,6 +15,9 @@ const EFFORT = { quick_win: "Quick win", heavy_lift: "Heavy lift", low_value: "L
 // ponytail's kind, then what it harms and the effort to fix: "Bug · Correctness · Quick win". Older reviews have only the kind.
 const kindLabel = (f) =>
   [[KIND[f.kind], saves(f) && `−${plural(saves(f), "line")}`].filter(Boolean).join(", "), CATEGORY[f.category], EFFORT[f.effort]].filter(Boolean).join(" · ");
+// What the closer checks did, and what the review didn't do: it reads code, it never builds or runs it.
+const checksLine = (c) =>
+  `${c.suspects ? `${plural(c.suspects, "suspect")} checked against the code, ${c.confirmed} confirmed${c.added != null && c.added < c.confirmed ? `, ${c.added} of them new` : ""}` : "no suspects to check"}${c.failed ? ` (${c.failed} checks failed)` : ""}. Static: nothing was built or run.`;
 // Something the change didn't touch but should have: stale docs, copy, callers, old data.
 const leftBehind = (f) => f.scope === "left_behind";
 const linesSaved = (r) => r.issues.reduce((n, f) => n + saves(f), 0);
@@ -157,7 +160,8 @@ export function reviewMarkdown(r, dashboardUrl) {
   const bySeverity = (list) =>
     SEVERITIES.flatMap((s) => {
       const group = list.filter((f) => f.severity === s);
-      const item = (f) => `${f.n}. **${prose(f.title)}** · [\`${loc(f)}\`](${fileUrl(r, f)})${kindLabel(f) ? ` · ${kindLabel(f)}` : ""}\n   ${prose(f.problem)}\n   **Why it matters:** ${prose(f.impact)}\n   **Fix:** ${prose(f.fix)}`;
+      const item = (f) =>
+        `${f.n}. **${prose(f.title)}** · [\`${loc(f)}\`](${fileUrl(r, f)})${kindLabel(f) ? ` · ${kindLabel(f)}` : ""}\n   ${prose(f.problem)}\n   **Why it matters:** ${prose(f.impact)}\n   **Fix:** ${prose(f.fix)}${f.evidence ? `\n   **Checked:** ${prose(f.evidence)}` : ""}`;
       return group.length ? ["", `**${severityMd(s)}**`, "", group.map(item).join("\n\n")] : [];
     });
   const own = issues.filter((f) => !leftBehind(f));
@@ -176,6 +180,7 @@ export function reviewMarkdown(r, dashboardUrl) {
   if (r.recommendations.length) out.push("", "### Recommendations", "", ...r.recommendations.map((s) => `- ${prose(s)}`));
   const parts = r.parts > 1 ? ` in ${r.parts} parts` : "";
   out.push("", "---", "", [`📊 [Dashboard](${dashboardUrl}): every commit's changes, with these notes on the lines`, `Reviewed all ${plural(r.files.length, "file")}${parts}`, `${INTENSITY[r.intensity]} intensity`, r.model].join(" · "));
+  if (r.checks) out.push("", checksLine(r.checks));
   if (issues.length) {
     const prompt = fence("", [AGENT_PREAMBLE, "", ...issues.map((f) => `- ${agentTask(f)}`)].join("\n"));
     out.push("", `### Prompt to fix these with an AI agent\n\n${prompt}`);
@@ -228,7 +233,7 @@ ${body}</body></html>`;
 
 // One issue as a record: its number, a head (title, location or severity), then what's wrong, why it matters and the fix.
 const record = (f, head) => `<div class="issue__n mono">${f.n}</div><div class="issue__body"><div class="issue__head">${head}</div>
-<dl class="rec"><dt>What’s wrong</dt><dd>${text(f.problem)}</dd><dt>Why it matters</dt><dd>${text(f.impact)}</dd><dt>Fix</dt><dd class="rec__fix">${text(f.fix)}</dd></dl>
+<dl class="rec"><dt>What’s wrong</dt><dd>${text(f.problem)}</dd><dt>Why it matters</dt><dd>${text(f.impact)}</dd><dt>Fix</dt><dd class="rec__fix">${text(f.fix)}</dd>${f.evidence ? `<dt>Checked</dt><dd>${text(f.evidence)}</dd>` : ""}</dl>
 ${f.replacement ? `<details class="suggest"><summary>Suggested change</summary><pre><code>${esc(f.replacement)}</code></pre></details>` : ""}</div>`;
 
 export function renderOverview(r, base) {
@@ -282,6 +287,7 @@ export function renderOverview(r, base) {
   const facts = [
     ["Head commit", `<span class="mono inst">${short(r.headSha)}</span>`],
     ["Files reviewed", `<span class="mono">all ${r.files.length}${r.parts > 1 ? `, in ${r.parts} parts` : ""}</span>`],
+    ...(r.checks ? [["Checked", esc(checksLine(r.checks))]] : []),
     ...(linesSaved(r) ? [["Lean", `<span class="mono">about −${plural(linesSaved(r), "line")} possible</span>`]] : []),
     ...(r.mentions?.length ? [["Beyond the diff", `<span class="mono">${plural(r.mentions.length, "name")} still used elsewhere, checked</span>`]] : []),
     ...(r.assumed_load ? [["Judged for", text(r.assumed_load)]] : []),
