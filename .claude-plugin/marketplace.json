@@ -1,8 +1,10 @@
 {
   "name": "reviewlens",
-  "description": "ReviewLens, a Claude Code plugin for pull request and local change reviews",
   "owner": {
     "name": "KSWORK2001"
+  },
+  "metadata": {
+    "description": "ReviewLens, a Claude Code plugin for pull request and local change reviews"
   },
   "plugins": [
     {

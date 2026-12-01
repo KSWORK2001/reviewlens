@@ -10,12 +10,7 @@
     "intensity": {
       "type": "string",
       "title": "Review intensity",
-      "description": "How hard reviews push: chill (only what matters), moderate, or assertive (every real issue, minor ones too)",
-      "options": [
-        "chill",
-        "moderate",
-        "assertive"
-      ],
+      "description": "How hard reviews push: chill (only what matters), moderate, or assertive (every real issue, minor ones too). Type one of the three.",
       "default": "moderate"
     }
   }

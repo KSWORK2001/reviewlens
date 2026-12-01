@@ -53,7 +53,8 @@ export function parseArgs(argv) {
     const i = rest.indexOf(name);
     return i < 0 ? undefined : rest.splice(i, 2)[1];
   };
-  const setting = take("--intensity");
+  // Typed by hand in the plugin settings, so " Chill" counts as chill.
+  const setting = take("--intensity")?.trim().toLowerCase();
   const override = Object.keys(INTENSITIES).find((level) => rest.includes(`--${level}`));
   if (override) rest.splice(rest.indexOf(`--${override}`), 1);
   // The plugin setting arrives unsubstituted or empty when it was never set (e.g. with --plugin-dir): use the default.
