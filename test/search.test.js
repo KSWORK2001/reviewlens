@@ -166,6 +166,11 @@ test("a changelog naming what was removed doesn't hide its leftovers, and code a
   assert.deepEqual(names.map((n) => [n.term, n.why]), [["FOO_LIMIT", "removed"]], "limit is a plain word; followUpIssue's hunk only adds after it");
 });
 
+test("a reworded doc line doesn't make its names look removed", () => {
+  const names = namesFromDiff([{ filename: "README.md", status: "modified", patch: "@@ -1 +1 @@\n-Use `fooBar` now.\n+Use `fooBar` later." }]);
+  assert.deepEqual(names, []);
+});
+
 test("a failed search still leaves the repository's standards", (t) => {
   const dir = temp(t); // not a git repository, so git grep fails
   writeFileSync(join(dir, "CLAUDE.md"), "Log every error.\n");

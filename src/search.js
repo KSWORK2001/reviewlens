@@ -38,13 +38,13 @@ export function namesFromDiff(files) {
   };
   const DEFINES = /\b(?:fn|function|def|func|class|struct|interface|impl)\s+([A-Za-z_]\w{3,})/;
   for (const f of files) {
-    // A changelog line naming what was removed doesn't add it back; only code does.
+    // Only code removes or adds back a name. A changelog line naming what was removed doesn't add it back, and a
+    // reworded doc line doesn't remove the names in it.
     const prose = /\.(?:md|mdx|rst|txt)$/i.test(f.filename);
     let hunk = null;
-    for (const line of (f.patch ?? "").split("\n")) {
-      if (line.startsWith("+")) {
-        if (!prose) for (const w of line.match(IDENT) ?? []) added.add(w);
-      } else if (line.startsWith("-")) {
+    for (const line of prose ? [] : (f.patch ?? "").split("\n")) {
+      if (line.startsWith("+")) for (const w of line.match(IDENT) ?? []) added.add(w);
+      else if (line.startsWith("-")) {
         for (const w of line.match(IDENT) ?? []) note(removed, w, f.filename);
         // A definition whose line changed, like `function foo(a)` becoming `function foo(a, b)`: its callers matter.
         const defined = DEFINES.exec(line)?.[1];

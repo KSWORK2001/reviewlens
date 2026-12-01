@@ -442,9 +442,18 @@ function fileWindow(text, around, max) {
   const lines = all.split("\n").map((l) => cut(l, max));
   const center = Math.min(Math.max((around ?? 1) - 1, 0), lines.length - 1);
   let [lo, hi, size] = [center, center + 1, lines[center].length];
-  while (size < max && (lo > 0 || hi < lines.length)) {
-    if (lo > 0) size += lines[--lo].length + 1;
-    if (hi < lines.length && size < max) size += lines[hi++].length + 1;
+  // A line joins only if it fits, so one long line next to the window can't push it past max.
+  const fits = (i) => i >= 0 && i < lines.length && size + lines[i].length + 1 <= max;
+  for (let grew = true; grew; ) {
+    grew = false;
+    if (fits(lo - 1)) {
+      size += lines[--lo].length + 1;
+      grew = true;
+    }
+    if (fits(hi)) {
+      size += lines[hi++].length + 1;
+      grew = true;
+    }
   }
   return `${lo ? `…(lines 1-${lo} not shown)\n` : ""}${lines.slice(lo, hi).join("\n")}${hi < lines.length ? `\n…(lines ${hi + 1}-${lines.length} not shown)` : ""}`;
 }
@@ -534,10 +543,11 @@ export async function checkSuspects(pr, contents, found, { client, intensity }) 
     return `${ctx}${definitions(contents, s.file, s, BUDGET - ctx.length - tail.length - 1_000)}${tail}`;
   };
   const verdicts = await limit(chosen.map((s) => () => ask(prompt(s), VERIFY, VERIFIED)), 4);
-  // Two checks run at once can confirm the same bug from two suspects, or one the review already reported:
-  // overlapping lines in one file are one issue.
+  // Two checks run at once can confirm the same bug from two suspects, or one the review already reported: in one
+  // file, issues that start or end on the same line are one. A different bug inside a wide range is kept; its check
+  // already saw that range as reported, and would have rejected a duplicate.
   const span = (f) => [f.start_line ?? f.line, f.line];
-  const same = (a, b) => a.file === b.file && (a.line == null || b.line == null ? a.title === b.title : span(a)[0] <= span(b)[1] && span(b)[0] <= span(a)[1]);
+  const same = (a, b) => a.file === b.file && (a.line == null || b.line == null ? a.title === b.title : span(a)[0] === span(b)[0] || span(a)[1] === span(b)[1]);
   const issues = [];
   for (const v of verdicts) if (v?.verdict === "confirmed" && ![...found.issues, ...issues].some((f) => same(v.issue, f))) issues.push(v.issue);
   const confirmed = verdicts.filter((v) => v?.verdict === "confirmed").length;

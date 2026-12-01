@@ -205,3 +205,23 @@ test("a failed hunt isn't a failed check; a failed check is counted once", async
   assert.equal(r.checks.failed, 1);
   assert.match(reviewMarkdown(r, "file:///x"), /0 confirmed \(1 check failed\)\./);
 });
+
+test("a different bug confirmed inside a wide reported range is kept", async () => {
+  const { client } = fakeWith(
+    { ...main, issues: [issue({ title: "Whole loop leaks", start_line: 10, line: 40 })], suspects: [{ file: "src/clean.rs", start_line: null, line: 25, suspect: "Off by one.", check: "C." }] },
+    () => ({ verdict: "confirmed", reason: "R.", issue: issue({ title: "Off by one at line 25", line: 25 }) })
+  );
+  const r = await reviewChanges(change, { client, intensity: "chill" });
+  assert.deepEqual(r.issues.map((f) => f.title), ["Whole loop leaks", "Off by one at line 25"]);
+});
+
+test("a long line next to a big file's window is left out, not squeezed in past the limit", async () => {
+  const text = [...Array.from({ length: 5_000 }, (_, i) => `let line_${i + 1} = ${i};`), "q".repeat(190_000), "let after = 1;"].join("\n");
+  const { prompts, client } = fakeWith(
+    { ...main, suspects: [{ file: "src/clean.rs", start_line: null, line: 1, suspect: "Early bug.", check: "C." }] },
+    () => ({ verdict: "rejected", reason: "R.", issue: issue({}) })
+  );
+  await reviewChanges({ ...change, contents: { "src/clean.rs": text } }, { client, intensity: "chill" });
+  assert.ok(!prompts[0].includes("q".repeat(1_000)), "the 190K line doesn't fit beside the 5,000 lines");
+  assert.match(prompts[0], /…\(lines 5001-5002 not shown\)/);
+});
