@@ -83,7 +83,7 @@ test("a pull request's snapshot: unpacked through gh, with its symlinks deleted 
   assert.ok(existsSync(join(snap, "README.md")));
   assert.equal(existsSync(join(snap, "hosts")), false, "the symlink is gone");
   assert.equal(fetchSnapshot(join(dir, "cache"), { owner: "o", repo: "r", headSha: "a".repeat(40) }), snap, "cached");
-  assert.deepEqual(readdirSync(join(dir, "cache")).filter((n) => n.endsWith(".part")), []);
+  assert.deepEqual(readdirSync(join(dir, "cache")).filter((n) => n.includes(".part")), [], "no unpacking folder left behind");
   assert.ok(lstatSync(snap).isDirectory());
 
   // A snapshot in use survives another review's eviction: a cache hit marks it as just used. Here "a" is the
@@ -96,7 +96,12 @@ test("a pull request's snapshot: unpacked through gh, with its symlinks deleted 
   for (const c of ["b", "c"]) utimesSync(join(cache, name(c)), ago(1), ago(1));
   assert.equal(fetchSnapshot(cache, { owner: "o", repo: "r", headSha: "a".repeat(40) }), join(cache, name("a")), "a cache hit");
   fetchSnapshot(cache, { owner: "o", repo: "r", headSha: "d".repeat(40) });
-  const kept = readdirSync(cache).sort();
+  // An unpacking folder from a review killed an hour ago is cleared; one still in use isn't.
+  for (const n of ["stale.part-1", "live.part-2"]) mkdirSync(join(cache, n));
+  utimesSync(join(cache, "stale.part-1"), ago(2), ago(2));
+  fetchSnapshot(cache, { owner: "o", repo: "r", headSha: "f".repeat(40) });
+  const kept = readdirSync(cache).filter((n) => !n.includes(".part")).sort();
+  assert.ok(readdirSync(cache).includes("live.part-2") && !readdirSync(cache).includes("stale.part-1"));
   assert.equal(kept.length, 3);
   assert.ok(kept.includes(name("a")) && kept.includes(name("d")), `kept ${kept.join(", ")}`);
 });

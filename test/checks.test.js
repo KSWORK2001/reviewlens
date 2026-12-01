@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reviewChanges, riskyFiles } from "../src/review.js";
+import { BUDGET, reviewChanges, riskyFiles } from "../src/review.js";
 import { reviewMarkdown } from "../src/render.js";
 
 const patch = "@@ -1,2 +1,7 @@ fn cleanup(dir: &Path) {\n+  for e in read_dir(dir).unwrap_or_default() {\n+    remove_file(e.path());\n+  }\n+  write(&state)?;\n+  lock.await;";
@@ -91,4 +91,35 @@ test("suspects with no line are never taken for one another", async () => {
   const { client } = fakeClaude({ hunted: [], review: { ...main, suspects: [noLine("First."), noLine("Second.")] } });
   const r = await reviewChanges(change, { client, intensity: "chill" });
   assert.deepEqual(r.checks.log.map((l) => l.suspect), ["First.", "Second."]);
+});
+
+test("different suspects on nearby lines are each checked; the check sees what's already reported there", async () => {
+  const prompts = [];
+  const near = (line, suspect) => ({ file: "src/clean.rs", start_line: null, line, suspect, check: "C." });
+  const review = { ...main, issues: [issue({ title: "Name is unclear", line: 3 })], suspects: [near(2, "First."), near(3, "Second."), near(3, "Second.")] };
+  const answer = ({ system, messages }) => {
+    if (system.includes("check one suspected bug")) return prompts.push(messages[0].content), { verdict: "rejected", reason: "R.", issue: issue({}) };
+    if (system.includes("describe how the change reaches")) return { nodes: [], edges: [] };
+    return review;
+  };
+  const client = { beta: { messages: { stream: (p) => ({ finalMessage: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(answer(p)) }] }) }) } } };
+  const r = await reviewChanges(change, { client, intensity: "chill" });
+  assert.deepEqual(r.checks.log.map((l) => l.suspect), ["First.", "Second."], "the exact repeat is checked once");
+  assert.ok(prompts.every((p) => /<already_reported>\nsrc\/clean\.rs:3: Name is unclear\./.test(p)), "each check sees the issue already reported nearby");
+});
+
+test("a check's prompt stays under the budget, however big the files it pulls in", async () => {
+  const big = (fn) => `fn ${fn}() {}\n${"let x = 1;\n".repeat(30_000)}`;
+  const files = ["src/a.rs", "src/b.rs", "src/c.rs"].map((filename) => ({ filename, status: "modified", additions: 1, deletions: 0, patch: `@@ -1 +1,2 @@\n+${"z".repeat(90_000)}` }));
+  const contents = { "src/a.rs": big("alpha"), "src/b.rs": big("beta_fn"), "src/c.rs": big("gamma_fn") };
+  const sizes = [];
+  const answer = ({ system, messages }) => {
+    if (system.includes("check one suspected bug")) return sizes.push(messages[0].content.length), { verdict: "rejected", reason: "R.", issue: issue({}) };
+    if (system.includes("describe how the change reaches")) return { nodes: [], edges: [] };
+    return { ...main, suspects: [{ file: "src/a.rs", start_line: null, line: 1, suspect: "Calls `beta_fn` and `gamma_fn`.", check: "Read them." }] };
+  };
+  const client = { beta: { messages: { stream: (p) => ({ finalMessage: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(answer(p)) }] }) }) } } };
+  await reviewChanges({ ...change, files, contents }, { client, intensity: "chill" });
+  assert.equal(sizes.length, 1);
+  assert.ok(sizes[0] <= BUDGET, `${sizes[0]} > ${BUDGET}`);
 });

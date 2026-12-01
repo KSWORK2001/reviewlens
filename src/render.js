@@ -156,58 +156,86 @@ const SPEC_ICON = { done: "✅", partial: "🟡", missing: "❌", wrong: "⚠️
 const issueRefs = (r) => r.linked.map((i) => `#${i.number}`).join(", ");
 
 const ROLE = { changed: "Changed", added: "Added", removed: "Removed", caller: "Uses it", left_behind: "Left behind" };
-const COLUMN = { caller: 0, changed: 1, added: 1, removed: 1, left_behind: 2 };
+// Three lanes, left to right: what uses the change, the change itself, and what it left behind.
+const LANES = [
+  { title: "Uses it", roles: ["caller"] },
+  { title: "This change", roles: ["changed", "added", "removed"] },
+  { title: "Left behind", roles: ["left_behind"] },
+];
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-// The impact map as static SVG: what uses the change, what it changes, and what it left behind, left to right.
-// Drawn by the rules of cathrynlavery/diagram-design: each state is carried by text and outline style, color only
-// adds to it, and at most two nodes are in focus. A list of the same nodes and edges follows for screen readers.
+
+// The impact map as static SVG, by the rules of cathrynlavery/diagram-design. Every line carries information, so
+// only links between lanes are drawn; links inside a lane, and every label, are in the list below the map. Each
+// state is said in words and outline (removed is dashed, left behind dotted), color only adds to it, and at most
+// two nodes are in focus. Lanes are ordered to keep lines from crossing. No map when the change reaches nothing
+// outside itself: the list says as much.
 export function impactMap(m) {
-  const W = 210, H = 60, GAP = 70, ROW = 78, PAD = 14;
-  const columns = [0, 1, 2].map((c) => m.nodes.filter((n) => COLUMN[n.role] === c)).filter((c) => c.length);
-  const tallest = Math.max(...columns.map((c) => c.length));
-  const width = columns.length * W + (columns.length - 1) * GAP + PAD * 2;
-  const height = tallest * ROW - (ROW - H) + PAD * 2;
-  const at = new Map();
-  columns.forEach((nodes, col) => {
-    const top = PAD + ((tallest - nodes.length) * ROW) / 2;
-    nodes.forEach((n, row) => at.set(n.id, { x: PAD + col * (W + GAP), y: top + row * ROW, col }));
-  });
+  const laneOf = (n) => LANES.findIndex((l) => l.roles.includes(n.role));
+  const lanes = LANES.map((l, i) => ({ ...l, nodes: m.nodes.filter((n) => laneOf(n) === i) })).filter((l) => l.nodes.length);
+  const lane = new Map(lanes.flatMap((l, i) => l.nodes.map((n) => [n.id, i])));
+  const across = m.edges.filter((e) => lane.get(e.from) !== lane.get(e.to));
+  if (lanes.length < 2 || !across.length) return "";
   const focus = new Set(m.nodes.filter((n) => n.focus).slice(0, 2).map((n) => n.id));
-  const edges = m.edges
-    .map((e) => {
-      const a = at.get(e.from);
-      const b = at.get(e.to);
-      const [y1, y2] = [a.y + H / 2, b.y + H / 2];
-      let d, lx, ly;
-      if (a.col === b.col) {
-        // Same column: a loop out to the right.
-        const x = a.x + W;
-        [d, lx, ly] = [`M${x} ${y1} C${x + 44} ${y1}, ${x + 44} ${y2}, ${x + 2} ${y2}`, x + 38, (y1 + y2) / 2];
-      } else {
-        const forward = a.col < b.col;
-        const [x1, x2] = forward ? [a.x + W, b.x - 2] : [a.x, b.x + W + 2];
-        const mx = (x1 + x2) / 2;
-        [d, lx, ly] = [`M${x1} ${y1} C${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`, mx, (y1 + y2) / 2 - 7];
-      }
-      return `<path class="map__edge" d="${d}" marker-end="url(#map-arrow)"/>${e.label ? `<text class="map__elabel" x="${lx}" y="${ly}" text-anchor="middle">${esc(cut(e.label, 18))}</text>` : ""}`;
+
+  // The fullest lane keeps its order, focus first; each other lane follows the average place of what it links to.
+  const anchor = lanes.reduce((a, l, i) => (l.nodes.length > lanes[a].nodes.length ? i : a), 0);
+  lanes[anchor].nodes.sort((a, b) => focus.has(b.id) - focus.has(a.id));
+  const place = new Map(lanes[anchor].nodes.map((n, i) => [n.id, i]));
+  for (const [i, l] of lanes.entries()) {
+    if (i === anchor) continue;
+    const linked = (n) => across.flatMap((e) => (e.from === n.id ? [e.to] : e.to === n.id ? [e.from] : [])).filter((id) => place.has(id));
+    const mean = (n) => (linked(n).length ? linked(n).reduce((t, id) => t + place.get(id), 0) / linked(n).length : Infinity);
+    l.nodes.sort((a, b) => mean(a) - mean(b));
+  }
+
+  const W = 236, H = 62, ROW = 76, GAP = 92, PAD = 16, HEAD = 34;
+  const tallest = Math.max(...lanes.map((l) => l.nodes.length));
+  const width = lanes.length * W + (lanes.length - 1) * GAP + PAD * 2;
+  const height = HEAD + tallest * ROW - (ROW - H) + PAD * 2;
+  const at = new Map();
+  const lanesSvg = lanes
+    .map((l, i) => {
+      const x = PAD + i * (W + GAP);
+      const top = PAD + HEAD + ((tallest - l.nodes.length) * ROW) / 2;
+      l.nodes.forEach((n, row) => at.set(n.id, { x, y: top + row * ROW }));
+      return `<rect class="map__lane" x="${x - 10}" y="${PAD - 6}" width="${W + 20}" height="${height - PAD * 2 + 12}" rx="12"/><text class="map__head" x="${x}" y="${PAD + 14}">${l.title}</text>`;
     })
     .join("");
-  const nodes = m.nodes
+  const label = across.length <= 5; // past five, labels crowd the lines; the list has them all
+  const edgesSvg = across
+    .map((e) => {
+      const [a, b] = [at.get(e.from), at.get(e.to)];
+      const forward = a.x < b.x;
+      const [x1, x2] = forward ? [a.x + W, b.x - 3] : [a.x, b.x + W + 3];
+      const [y1, y2] = [a.y + H / 2, b.y + H / 2];
+      const mx = (x1 + x2) / 2;
+      const hot = focus.has(e.from) || focus.has(e.to);
+      return `<path class="map__edge${hot ? " is-hot" : ""}" d="M${x1} ${y1} C${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" marker-end="url(#map-arrow${hot ? "-hot" : ""})"/>${
+        label && e.label ? `<text class="map__elabel" x="${mx}" y="${(y1 + y2) / 2 - 6}" text-anchor="middle">${esc(cut(e.label, 16))}</text>` : ""
+      }`;
+    })
+    .join("");
+  const nodesSvg = m.nodes
     .map((n) => {
-      const p = at.get(n.id);
-      return `<g class="map__node map__node--${n.role}${focus.has(n.id) ? " is-focus" : ""}" transform="translate(${p.x} ${p.y})"><rect width="${W}" height="${H}" rx="8"/><text class="map__label" x="12" y="25">${esc(cut(n.label, 18))}</text><text class="map__note" x="12" y="46">${esc(cut(`${ROLE[n.role]} · ${n.note}`, 27))}</text></g>`;
+      const { x, y } = at.get(n.id);
+      const tag = ["added", "removed", "changed"].includes(n.role) ? n.role : "";
+      return `<g class="map__node map__node--${n.role}${focus.has(n.id) ? " is-focus" : ""}" transform="translate(${x} ${y})"><rect width="${W}" height="${H}" rx="8"/>${
+        focus.has(n.id) ? `<rect class="map__stripe" width="4" height="${H}" rx="2"/>` : ""
+      }<text class="map__label" x="14" y="26">${esc(cut(n.label, tag ? 17 : 23))}</text>${tag ? `<text class="map__tag" x="${W - 12}" y="26" text-anchor="end">${tag}</text>` : ""}<text class="map__note" x="14" y="47">${esc(cut(n.note, 31))}</text></g>`;
     })
     .join("");
   const name = new Map(m.nodes.map((n) => [n.id, n.label]));
   const list = `<ul>${m.nodes.map((n) => `<li><b>${esc(n.label)}</b> (${ROLE[n.role]}${focus.has(n.id) ? ", the risk is here" : ""}): ${esc(n.note)}</li>`).join("")}${m.edges
     .map((e) => `<li>${esc(name.get(e.from))} → ${esc(name.get(e.to))}${e.label ? `: ${esc(e.label)}` : ""}</li>`)
     .join("")}</ul>`;
-  const legend = Object.entries(ROLE)
-    .filter(([role]) => m.nodes.some((n) => n.role === role))
-    .map(([role, label]) => `<li class="map__key map__key--${role}">${label}</li>`)
-    .join("");
-  return `<figure class="panel map"><svg viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="map-title map-desc"><title id="map-title">What the change reaches</title><desc id="map-desc">${m.nodes.length} parts of the repository and how they connect; the list below says the same.</desc><defs><marker id="map-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8 z"/></marker></defs>${edges}${nodes}</svg>
-<figcaption><ul class="map__legend">${legend}${focus.size ? `<li class="map__key map__key--focus">Where the risk is</li>` : ""}</ul><details><summary>As a list</summary>${list}</details></figcaption></figure>`;
+  const keys = [
+    focus.size && `<li class="map__key map__key--focus">Where the risk is</li>`,
+    m.nodes.some((n) => n.role === "removed") && `<li class="map__key map__key--removed">Removed</li>`,
+    m.nodes.some((n) => n.role === "left_behind") && `<li class="map__key map__key--left_behind">Still describes what was removed</li>`,
+  ].filter(Boolean);
+  const arrow = (id) => `<marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8 z"/></marker>`;
+  return `<figure class="panel map"><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="map-title map-desc"><title id="map-title">What the change reaches</title><desc id="map-desc">${m.nodes.length} parts of the repository in ${lanes.length} lanes, and the links between lanes; the list below says the same, with every link.</desc><defs>${arrow("map-arrow")}${arrow("map-arrow-hot")}</defs>${lanesSvg}${edgesSvg}${nodesSvg}</svg>
+<figcaption>${keys.length ? `<ul class="map__legend">${keys.join("")}</ul>` : ""}<details><summary>As a list, with every link</summary>${list}</details></figcaption></figure>`;
 }
 
 // The review as Markdown, for the Claude Code chat. The dashboard has the same review plus every diff.

@@ -2,8 +2,8 @@
 // searches the rest of the repository at the head commit for them, so the reviewer, which has no tools, still sees
 // the docs, copy and callers the change left behind.
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
+import { basename, extname, join, sep } from "node:path";
 
 const IDENT = /[A-Za-z_][A-Za-z0-9_]{3,}/g;
 // Too common to mean anything alone: keywords, and everyday words in code and comments.
@@ -46,9 +46,13 @@ export function namesFromDiff(files) {
         if (name) note(edited, name, f.filename);
       }
     }
-    // A deleted file's name counts when it reads as an identifier; `lib++.h` or `foo[1.md` would only add noise.
+    // A deleted file's name counts when it reads as an identifier; `lib++.h` or `foo[1.md` would only add noise. So
+    // does a renamed file's old name: imports, docs and links to it are left behind. A move that keeps the name isn't.
+    const named = (path) => /^[A-Za-z_]\w{3,}$/.test(basename(path, extname(path)));
     const stem = basename(f.filename, extname(f.filename));
-    if (f.status === "removed" && /^[A-Za-z_]\w{3,}$/.test(stem)) note(removed, stem, f.filename, 50);
+    if (f.status === "removed" && named(f.filename)) note(removed, stem, f.filename, 50);
+    const old = f.previous_filename && basename(f.previous_filename, extname(f.previous_filename));
+    if (f.status === "renamed" && old && old !== stem && named(f.previous_filename)) note(removed, old, f.filename, 50);
   }
   const word = (w) => COMMON.has(w.toLowerCase());
   const keep = (w, e) => !word(w) && (distinctive(w) || e.weight >= 3) && w.length >= 4;
@@ -93,7 +97,7 @@ export function searchRepo(dir, names, { exclude = new Set(), index = true } = {
 }
 
 // A pull request's head commit, unpacked once into the cache through `gh`. Its symlinks are deleted, so the search
-// never reads outside the snapshot. shortcut: only the three most recently used snapshots are kept; raise it if reviews re-fetch.
+// never reads outside the snapshot. shortcut: only three snapshots are kept, the newest and the two used most recently; raise it if reviews re-fetch.
 export function fetchSnapshot(cacheDir, { owner, repo, headSha }) {
   const dir = join(cacheDir, `${owner}--${repo}--${headSha.slice(0, 12)}`);
   if (existsSync(dir)) {
@@ -102,14 +106,21 @@ export function fetchSnapshot(cacheDir, { owner, repo, headSha }) {
     return dir;
   }
   mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
-  const part = `${dir}.part`;
+  // Each review unpacks into its own folder, so two reviews of one pull request at once can't touch each other's.
+  const part = `${dir}.part-${process.pid}`;
   rmSync(part, { recursive: true, force: true });
   mkdirSync(part);
   try {
     const tarball = execFileSync("gh", ["api", `repos/${owner}/${repo}/tarball/${headSha}`], { maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "pipe"] });
     execFileSync("tar", ["-xzf", "-", "-C", part, "--strip-components=1"], { input: tarball, stdio: ["pipe", "ignore", "pipe"] });
     execFileSync("find", [part, "-type", "l", "-delete"]);
-    renameSync(part, dir);
+    try {
+      renameSync(part, dir);
+    } catch (err) {
+      // Another review finished the same snapshot first: use theirs.
+      if (!existsSync(dir)) throw err;
+      rmSync(part, { recursive: true, force: true });
+    }
   } catch (err) {
     rmSync(part, { recursive: true, force: true });
     throw err;
@@ -118,20 +129,21 @@ export function fetchSnapshot(cacheDir, { owner, repo, headSha }) {
   return dir;
 }
 
-// Best effort: keeps the three most recently used snapshots and the one just made. A folder another review removes
+// Best effort: keeps the snapshot just made and the two others used most recently, three in all. It also removes
+// unpacking folders an hour old, left by a review that was killed partway. A folder another review removes
 // meanwhile is skipped, and a failure here never undoes a snapshot that's ready.
 function evict(cacheDir, keep) {
   try {
-    const used = readdirSync(cacheDir)
-      .filter((n) => !n.endsWith(".part") && join(cacheDir, n) !== keep)
-      .flatMap((n) => {
-        try {
-          return [[n, statSync(join(cacheDir, n)).mtimeMs]];
-        } catch {
-          return [];
-        }
-      })
-      .sort((a, b) => b[1] - a[1]);
+    const entries = readdirSync(cacheDir).flatMap((n) => {
+      try {
+        return [[n, statSync(join(cacheDir, n)).mtimeMs]];
+      } catch {
+        return [];
+      }
+    });
+    const unpacking = (n) => /\.part(?:-\d+)?$/.test(n);
+    for (const [n, mtime] of entries) if (unpacking(n) && Date.now() - mtime > 3_600_000) rmSync(join(cacheDir, n), { recursive: true, force: true });
+    const used = entries.filter(([n]) => !unpacking(n) && join(cacheDir, n) !== keep).sort((a, b) => b[1] - a[1]);
     for (const [n] of used.slice(2)) rmSync(join(cacheDir, n), { recursive: true, force: true });
   } catch (err) {
     console.error(`ReviewLens couldn't tidy its snapshot cache: ${err.message}`);
@@ -139,12 +151,23 @@ function evict(cacheDir, keep) {
 }
 
 // The repository's own documented rules: contributing guides, agent instructions, coding standards, a glossary and
-// decision records. Symlinks aren't followed, so a link can't pull in a file from outside the repository.
+// decision records. A file the change touches is left out, so a pull request can't rewrite the rules it's judged by;
+// and anything whose real path leaves the repository (a symlinked file or folder) is skipped.
 const STANDARDS = ["CONTRIBUTING.md", "CODING_STANDARDS.md", "STYLEGUIDE.md", "STYLE_GUIDE.md", "CLAUDE.md", "AGENTS.md", "GLOSSARY.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md", ".github/copilot-instructions.md"];
 const DECISIONS = ["docs/adr", "docs/decisions", "adr", "doc/adr"];
 const LIMITS = { standard: 8_000, decision: 800, decisions: 20, total: 24_000 };
-export function repoStandards(dir) {
+export function repoStandards(dir, { exclude = new Set() } = {}) {
+  const root = realpathSync(dir);
+  const inside = (path) => {
+    try {
+      const real = realpathSync(join(dir, path));
+      return real === root || real.startsWith(root + sep);
+    } catch {
+      return false;
+    }
+  };
   const read = (path, max) => {
+    if (exclude.has(path) || !inside(path)) return null;
     try {
       const file = join(dir, path);
       if (!lstatSync(file).isFile()) return null;
@@ -155,6 +178,7 @@ export function repoStandards(dir) {
     }
   };
   const decisions = DECISIONS.flatMap((d) => {
+    if (!inside(d)) return [];
     try {
       return readdirSync(join(dir, d)).filter((n) => n.endsWith(".md")).sort().map((n) => `${d}/${n}`);
     } catch {
@@ -174,7 +198,7 @@ export function repoContext(changes, cacheDir) {
   try {
     const dir = changes.root ?? fetchSnapshot(cacheDir, changes);
     const exclude = new Set(changes.files.map((f) => f.filename));
-    return { mentions: searchRepo(dir, names, { exclude, index: Boolean(changes.root) }), standards: repoStandards(dir) };
+    return { mentions: searchRepo(dir, names, { exclude, index: Boolean(changes.root) }), standards: repoStandards(dir, { exclude }) };
   } catch (err) {
     console.error(`ReviewLens couldn't read the rest of the repository, so this review sees only the change: ${String(err.stderr || err.message).trim().slice(0, 200)}`);
     return { mentions: [], standards: [] };

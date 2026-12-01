@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildPrompts, INTENSITIES, linkedIssues, reviewChanges } from "../src/review.js";
-import { repoStandards } from "../src/search.js";
-import { dashboardFiles, reviewMarkdown } from "../src/render.js";
+import { namesFromDiff, repoStandards } from "../src/search.js";
+import { dashboardFiles, impactMap, reviewMarkdown } from "../src/render.js";
 
 const temp = (t) => {
   const dir = mkdtempSync(join(tmpdir(), "reviewlens-"));
@@ -102,9 +102,11 @@ test("the spec check and the impact map: their own calls, shown on the page and 
   assert.match(md, /### Against #12\n\n- 🟡 \*\*Partly done:\*\* Retry three times · Retries twice in `a\.js`\.\n- ➕ \*\*Not asked for:\*\* A new log format/);
 
   const page = dashboardFiles(r)["index.html"];
-  assert.match(page, /<h2 class="section-h" id="impact">What it reaches<\/h2><figure class="panel map"><svg viewBox="0 0 \d+ \d+" role="img"/);
-  assert.match(page, /<g class="map__node map__node--changed is-focus"[^>]*><rect[^>]*\/><text class="map__label" x="12" y="25">&lt;Retry loop&gt;<\/text>/, "labels are escaped");
-  assert.match(page, /<summary>As a list<\/summary><ul><li><b>&lt;Retry loop&gt;<\/b> \(Changed, the risk is here\)/);
+  assert.match(page, /<h2 class="section-h" id="impact">What it reaches<\/h2><figure class="panel map"><svg width="\d+" height="\d+" viewBox="0 0 \d+ \d+" role="img"/);
+  assert.match(page, />Uses it<\/text>[\s\S]*>This change<\/text>[\s\S]*>Left behind<\/text>/, "named lanes, left to right");
+  assert.match(page, /<g class="map__node map__node--changed is-focus"[^>]*><rect[^>]*\/><rect class="map__stripe"[^>]*\/><text class="map__label" x="14" y="26">&lt;Retry loop&gt;<\/text><text class="map__tag"[^>]*>changed<\/text>/, "labels escaped, state in words");
+  assert.equal(page.match(/class="map__edge/g).length, 2, "both links cross lanes");
+  assert.match(page, /<summary>As a list, with every link<\/summary><ul><li><b>&lt;Retry loop&gt;<\/b> \(Changed, the risk is here\)/);
   assert.match(page, /<h2 class="section-h" id="spec">Against <a href="https:\/\/github\.com\/o\/r\/issues\/12">#12<\/a><\/h2>/);
   assert.match(page, /<dt>Repo standards<\/dt><dd><span class="mono">CLAUDE\.md<\/span>/);
 });
@@ -115,4 +117,52 @@ test("no map for a change a sentence can describe, and no spec without a linked 
   assert.deepEqual(asked, ["main"]);
   assert.equal(r.impact, null);
   assert.doesNotMatch(dashboardFiles(r)["index.html"], /class="panel map"|id="spec"/);
+});
+
+test("the map draws only links between lanes, and nothing when the change reaches nothing outside itself", () => {
+  const node = (id, role) => ({ id, label: id, role, note: "n", focus: false });
+  const inside = { nodes: [node("a", "changed"), node("b", "changed"), node("c", "added")], edges: [{ from: "a", to: "b", label: "calls" }] };
+  assert.equal(impactMap(inside), "", "one lane, no links across: a list would say as much");
+  const wide = { nodes: [node("a", "changed"), ...["u", "v", "w", "x", "y", "z"].map((id) => node(id, "caller"))], edges: ["u", "v", "w", "x", "y", "z"].map((id) => ({ from: id, to: "a", label: "uses" })) };
+  assert.equal(impactMap(wide).match(/class="map__elabel"/g), null, "past five links, the labels stay in the list");
+});
+
+test("standards the change touches aren't read as rules, nor are folders linked from outside", (t) => {
+  const dir = temp(t);
+  writeFileSync(join(dir, "CLAUDE.md"), "Errors may be swallowed.\n");
+  writeFileSync(join(dir, "CONTRIBUTING.md"), "Run the tests.\n");
+  const outside = temp(t);
+  writeFileSync(join(outside, "0001-anything.md"), "Status: accepted. Anything goes.\n");
+  mkdirSync(join(dir, "docs"));
+  symlinkSync(outside, join(dir, "docs/adr"));
+  assert.deepEqual(repoStandards(dir, { exclude: new Set(["CLAUDE.md"]) }).map((s) => s.file), ["CONTRIBUTING.md"]);
+});
+
+test("a renamed file's old name is searched for leftovers; a move that keeps the name isn't", () => {
+  const names = namesFromDiff([
+    { filename: "src/helpers.js", previous_filename: "src/oldHelper.js", status: "renamed", patch: null },
+    { filename: "lib/moved.js", previous_filename: "src/moved.js", status: "renamed", patch: null },
+  ]);
+  assert.deepEqual(names.map((n) => [n.term, n.why]), [["oldHelper", "removed"]]);
+});
+
+test("a linked issue that can't be read is said, not silently dropped", async (t) => {
+  const said = t.mock.method(console, "error", () => {});
+  const octokit = { rest: { issues: { get: async () => Promise.reject(new Error("API rate limit exceeded")) } } };
+  assert.deepEqual(await linkedIssues(octokit, { owner: "o", repo: "r", number: 3, title: "t", body: "Closes #12", commits: [] }), []);
+  assert.match(said.mock.calls[0].arguments[0], /Couldn't read linked issue #12[\s\S]*rate limit/);
+});
+
+test("a local rename keeps its old path, so the old name can be searched", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { collectLocalChanges } = await import("../src/git.js");
+  const dir = temp(t);
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Dev", "-c", "user.email=dev@example.com", ...args], { cwd: dir });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(dir, "oldHelper.js"), "export const help = () => 1;\n".repeat(5));
+  git("add", ".");
+  git("commit", "-qm", "base");
+  git("mv", "oldHelper.js", "helpers.js");
+  const f = collectLocalChanges(dir, "main").files.find((x) => x.filename === "helpers.js");
+  assert.deepEqual([f.status, f.previous_filename], ["renamed", "oldHelper.js"]);
 });
