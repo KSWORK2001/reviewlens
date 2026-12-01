@@ -154,6 +154,9 @@ export function followUpIssue(r, { picks = [], note = "" } = {}) {
 const SPEC_STATUS = { done: "Done", partial: "Partly done", missing: "Missing", wrong: "Done wrong", unrequested: "Not asked for" };
 const SPEC_ICON = { done: "✅", partial: "🟡", missing: "❌", wrong: "⚠️", unrequested: "➕" };
 const issueRefs = (r) => r.linked.map((i) => `#${i.number}`).join(", ");
+// When the diff was too big to show the spec check in full: "partly done" may only mean not seen.
+const notSeen = (r) =>
+  `This check saw ${r.files.length - r.specOmitted.length} of ${r.files.length} files' diffs; ${plural(r.specOmitted.length, "file")} didn't fit (${r.specOmitted.slice(0, 5).join(", ")}${r.specOmitted.length > 5 ? ", …" : ""}), so "Partly done" may only mean not seen.`;
 
 const ROLE = { changed: "Changed", added: "Added", removed: "Removed", caller: "Uses it", left_behind: "Left behind" };
 // Three lanes, left to right: what uses the change, the change itself, and what it left behind.
@@ -245,7 +248,10 @@ export function reviewMarkdown(r, dashboardUrl) {
   const out = [`## ReviewLens: ${READY_ICON[v]} ${READY[v]}`, "", prose(r.verdict.reasoning), "", `**What it does:** ${prose(r.summary)}`];
   if (r.assumed_load) out.push("", `**Judged for:** ${prose(r.assumed_load)}`);
   if (r.walkthrough.length) out.push("", "### How it works", "", ...r.walkthrough.map((w) => `- \`${w.file}\`: ${prose(w.what)}`));
-  if (r.spec?.length) out.push("", `### Against ${issueRefs(r)}`, "", ...r.spec.map((s) => `- ${SPEC_ICON[s.status]} **${SPEC_STATUS[s.status]}:** ${prose(s.requirement)}${s.note ? ` · ${prose(s.note)}` : ""}`));
+  if (r.spec?.length) {
+    out.push("", `### Against ${issueRefs(r)}`, "", ...r.spec.map((s) => `- ${SPEC_ICON[s.status]} **${SPEC_STATUS[s.status]}:** ${prose(s.requirement)}${s.note ? ` · ${prose(s.note)}` : ""}`));
+    if (r.specOmitted?.length) out.push("", `_${notSeen(r)}_`);
+  }
   if (r.strengths.length) out.push("", "### Strengths", "", ...r.strengths.map((s) => `- ${prose(s)}`));
   const bySeverity = (list) =>
     SEVERITIES.flatMap((s) => {
@@ -340,8 +346,9 @@ export function renderOverview(r, base) {
   const spec = r.spec?.length
     ? `<h2 class="section-h" id="spec">Against ${r.linked.map((i) => `<a href="${esc(i.url)}">#${i.number}</a>`).join(", ")}</h2><ol class="panel ledger">${r.spec
         .map((s) => `<li class="issue"><div class="issue__n mono" aria-hidden="true">${SPEC_ICON[s.status]}</div><div class="issue__body"><div class="issue__head"><h3 class="issue__title">${text(s.requirement)}</h3><span class="chip">${SPEC_STATUS[s.status]}</span></div>${s.note ? `<p>${text(s.note)}</p>` : ""}</div></li>`)
-        .join("")}</ol>`
+        .join("")}</ol>${r.specOmitted?.length ? `<p class="byline">${esc(notSeen(r))}</p>` : ""}`
     : "";
+  const map = r.impact ? impactMap(r.impact) : "";
   const walkthrough = r.walkthrough.length
     ? `<h2 class="section-h">How it works</h2><ol class="panel ledger">${r.walkthrough.map((w, i) => `<li class="issue"><div class="issue__n mono">${i + 1}</div><div class="issue__body"><div class="issue__head">${fileAt(w)}</div><p>${text(w.what)}</p></div></li>`).join("")}</ol>`
     : "";
@@ -407,7 +414,7 @@ export function renderOverview(r, base) {
     body: `<main id="main" class="container page review"><div class="review__main">
 <header class="head"><h1>${esc(r.title)}</h1>${byline(r)}<p class="lede">${text(r.summary)}</p></header>
 <section class="panel verdict" aria-label="Verdict"><div class="verdict__top"><h2 class="verdict__value is-${v}">${READY[v]}</h2><p class="verdict__why">${text(r.verdict.reasoning)}</p></div><dl class="counts">${counts}</dl></section>
-${walkthrough}${r.impact ? `<h2 class="section-h" id="impact">What it reaches</h2>${impactMap(r.impact)}` : ""}${spec}<h2 class="section-h">Issues</h2>${groups(own, "") || `<p class="empty">No issues found in the ${r.files.length} files reviewed.</p>`}${behindHtml}
+${walkthrough}${map ? `<h2 class="section-h" id="impact">What it reaches</h2>${map}` : ""}${spec}<h2 class="section-h">Issues</h2>${groups(own, "") || `<p class="empty">No issues found in the ${r.files.length} files reviewed.</p>`}${behindHtml}
 ${questions}${looseEnds}${notes.length ? `<div class="panel notes${notes.length > 1 ? " notes--two" : ""}">${notes.join("")}</div>` : ""}
 ${r.actions ? actionsPanel(r, issues) : ""}</div><aside class="rail" aria-label="About this pull request"><dl class="panel facts">${facts.map(([k, val]) => `<div><dt>${k}</dt><dd>${val}</dd></div>`).join("")}</dl>
 <section class="panel commits" aria-labelledby="commits-h"><h2 id="commits-h">Commits</h2><ol>${commits}</ol></section></aside></main>`,

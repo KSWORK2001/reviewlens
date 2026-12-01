@@ -27,9 +27,9 @@ test("linked issues: the ones a change says it closes, from this repo, issues no
       },
     },
   };
-  const change = { owner: "o", repo: "r", number: 3, title: "Retries", body: "Closes #12. Also fixes other/repo#7, see #4.", commits: [{ message: "Resolves #9\n\nfixes: #5\ncloses #3" }] };
+  const change = { owner: "o", repo: "r", number: 3, title: "Retries", body: "Closes #12. Also fixes other/repo#7, see #4. Example: `Closes #77`.", commits: [{ message: "Resolves #9\n\nfixes: #5\ncloses #3" }] };
   const issues = await linkedIssues(octokit, change);
-  assert.deepEqual(asked.sort((a, b) => a - b), [5, 9, 12], "closing keywords only; other repos, plain mentions and the PR itself are left out");
+  assert.deepEqual(asked.sort((a, b) => a - b), [5, 9, 12], "closing keywords only; other repos, plain mentions, code spans and the PR itself are left out");
   assert.deepEqual(issues, [{ number: 12, title: "Add retries", state: "open", url: "https://github.com/o/r/issues/12", body: "Retry three times, then fail loudly." }]);
   assert.deepEqual(await linkedIssues(octokit, { ...change, owner: "local" }), [], "local changes have no issues to fetch");
 });
@@ -157,7 +157,7 @@ test("a local rename keeps its old path, so the old name can be searched", async
   const { execFileSync } = await import("node:child_process");
   const { collectLocalChanges } = await import("../src/git.js");
   const dir = temp(t);
-  const git = (...args) => execFileSync("git", ["-c", "user.name=Dev", "-c", "user.email=dev@example.com", ...args], { cwd: dir });
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Dev", "-c", "user.email=dev@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir });
   git("init", "-q", "-b", "main");
   writeFileSync(join(dir, "oldHelper.js"), "export const help = () => 1;\n".repeat(5));
   git("add", ".");
@@ -165,4 +165,34 @@ test("a local rename keeps its old path, so the old name can be searched", async
   git("mv", "oldHelper.js", "helpers.js");
   const f = collectLocalChanges(dir, "main").files.find((x) => x.filename === "helpers.js");
   assert.deepEqual([f.status, f.previous_filename], ["renamed", "oldHelper.js"]);
+});
+
+test("pull requests among the references don't use up the three issue slots", async () => {
+  const octokit = { rest: { issues: { get: async ({ issue_number }) => ({ data: issue_number < 8 ? { pull_request: {} } : { title: `Issue ${issue_number}`, state: "open", html_url: "u", body: "" } }) } } };
+  const issues = await linkedIssues(octokit, { owner: "o", repo: "r", number: 1, title: "t", body: "fixes #5, fixes #6, fixes #7, closes #8", commits: [] });
+  assert.deepEqual(issues.map((i) => i.number), [8]);
+});
+
+test("the spec check names the files it couldn't fit, and the page says a partial may be unseen", async () => {
+  const huge = (name) => ({ filename: name, status: "modified", additions: 1, deletions: 0, patch: `@@ -1 +1 @@\n+${"y".repeat(250_000)}` });
+  const { client } = fake();
+  const r = await reviewChanges({ ...change, files: [huge("src/big1.js"), huge("src/big2.js"), files[0]] }, { client });
+  assert.deepEqual(r.specOmitted, ["src/big2.js"]);
+  assert.match(reviewMarkdown(r, "file:///x"), /This check saw 2 of 3 files' diffs; 1 file didn't fit \(src\/big2\.js\), so "Partly done" may only mean not seen\./);
+  assert.match(dashboardFiles(r)["index.html"], /<p class="byline">This check saw 2 of 3 files/);
+});
+
+test("no map, and no heading, when nothing outside the change is in it", async () => {
+  const inward = {
+    beta: { messages: { stream: ({ system }) => ({ finalMessage: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(
+      system.includes("describe how the change reaches")
+        ? { nodes: ["a", "b", "c"].map((id) => ({ id, label: id, role: "changed", note: "n", focus: false })), edges: [{ from: "a", to: "b", label: "x" }] }
+        : system.includes("check the change against") ? { spec: [] } : main
+    ) }] }) }) } },
+  };
+  const r = await reviewChanges({ ...change, linked: [] }, { client: inward });
+  assert.equal(r.impact, null);
+  assert.doesNotMatch(dashboardFiles(r)["index.html"], /What it reaches/);
+  const page = dashboardFiles({ ...r, impact: { nodes: [{ id: "a", label: "a", role: "changed", note: "n", focus: false }, { id: "b", label: "b", role: "added", note: "n", focus: false }, { id: "c", label: "c", role: "changed", note: "n", focus: false }], edges: [] } })["index.html"];
+  assert.doesNotMatch(page, /What it reaches/, "a map that draws nothing gets no heading either");
 });

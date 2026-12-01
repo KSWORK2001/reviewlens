@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchSnapshot, namesFromDiff, searchRepo } from "../src/search.js";
+import { fetchSnapshot, namesFromDiff, repoContext, repoStandards, searchRepo } from "../src/search.js";
 import { buildPrompts } from "../src/review.js";
 import { reviewMarkdown } from "../src/render.js";
 
@@ -49,7 +49,7 @@ test("names from a diff: a function whose call changed is still searched; an odd
 
 test("search: whole-word mentions outside the changed files; a name used everywhere is a word, not a leftover", (t) => {
   const dir = temp(t);
-  const git = (...args) => execFileSync("git", ["-c", "user.name=Dev", "-c", "user.email=dev@example.com", ...args], { cwd: dir });
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Dev", "-c", "user.email=dev@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir });
   git("init", "-q");
   mkdirSync(join(dir, "docs"));
   writeFileSync(join(dir, "docs/ARCHITECTURE.md"), "The voicePrint card sits on the Voice page.\nensure_model downloads the model.\nvoicePrinter is unrelated.\n");
@@ -81,7 +81,7 @@ test("a pull request's snapshot: unpacked through gh, with its symlinks deleted 
 
   const snap = fetchSnapshot(join(dir, "cache"), { owner: "o", repo: "r", headSha: "a".repeat(40) });
   assert.ok(existsSync(join(snap, "README.md")));
-  assert.equal(existsSync(join(snap, "hosts")), false, "the symlink is gone");
+  assert.throws(() => lstatSync(join(snap, "hosts")), { code: "ENOENT" }, "the symlink itself is gone, whatever it pointed to");
   assert.equal(fetchSnapshot(join(dir, "cache"), { owner: "o", repo: "r", headSha: "a".repeat(40) }), snap, "cached");
   assert.deepEqual(readdirSync(join(dir, "cache")).filter((n) => n.includes(".part")), [], "no unpacking folder left behind");
   assert.ok(lstatSync(snap).isDirectory());
@@ -97,11 +97,14 @@ test("a pull request's snapshot: unpacked through gh, with its symlinks deleted 
   assert.equal(fetchSnapshot(cache, { owner: "o", repo: "r", headSha: "a".repeat(40) }), join(cache, name("a")), "a cache hit");
   fetchSnapshot(cache, { owner: "o", repo: "r", headSha: "d".repeat(40) });
   // An unpacking folder from a review killed an hour ago is cleared; one still in use isn't.
-  for (const n of ["stale.part-1", "live.part-2"]) mkdirSync(join(cache, n));
-  utimesSync(join(cache, "stale.part-1"), ago(2), ago(2));
+  const [stale, live] = [`o--r--${"1".repeat(12)}.part-1`, `o--r--${"2".repeat(12)}.part-2`];
+  for (const n of [stale, live, "my-clones"]) mkdirSync(join(cache, n));
+  for (const n of [stale, "my-clones"]) utimesSync(join(cache, n), ago(5), ago(5));
   fetchSnapshot(cache, { owner: "o", repo: "r", headSha: "f".repeat(40) });
-  const kept = readdirSync(cache).filter((n) => !n.includes(".part")).sort();
-  assert.ok(readdirSync(cache).includes("live.part-2") && !readdirSync(cache).includes("stale.part-1"));
+  const all = readdirSync(cache);
+  assert.ok(all.includes(live) && !all.includes(stale));
+  assert.ok(all.includes("my-clones"), "a folder that isn't a snapshot is never touched, however old");
+  const kept = all.filter((n) => /--[0-9a-f]{12}$/.test(n));
   assert.equal(kept.length, 3);
   assert.ok(kept.includes(name("a")) && kept.includes(name("d")), `kept ${kept.join(", ")}`);
 });
@@ -134,4 +137,27 @@ test("mentions go to one part only, and left-behind issues get their own section
   const md = reviewMarkdown(r, "file:///x");
   assert.match(md, /### Issues \(1\)[\s\S]*1\. \*\*Cleanup follows a symlink\*\*.*· Bug · Data integrity · Heavy lift/);
   assert.match(md, /### Left behind \(1\)\n\nWhat the change didn't touch[\s\S]*2\. \*\*Docs still name voicePrint\*\*.*· Maintainability · Quick win/);
+});
+
+test("a definition whose signature changed is searched for callers, whatever function git names in the hunk header", () => {
+  const names = namesFromDiff([{ filename: "src/a.js", status: "modified", patch: "@@ -8,3 +8,3 @@ function above() {\n-function fetchModel(tier) {\n+function fetchModel(tier, force) {" }]);
+  assert.ok(names.some((n) => n.term === "fetchModel" && n.why === "edited"));
+});
+
+test("the newest decision records are the ones kept", (t) => {
+  const dir = temp(t);
+  mkdirSync(join(dir, "docs/adr"), { recursive: true });
+  for (let i = 1; i <= 25; i++) writeFileSync(join(dir, `docs/adr/${String(i).padStart(4, "0")}-x.md`), `# ${i}\n`);
+  const files = repoStandards(dir).map((s) => s.file);
+  assert.equal(files.length, 20);
+  assert.ok(files.includes("docs/adr/0025-x.md") && !files.includes("docs/adr/0001-x.md"));
+});
+
+test("a failed search still leaves the repository's standards", (t) => {
+  const dir = temp(t); // not a git repository, so git grep fails
+  writeFileSync(join(dir, "CLAUDE.md"), "Log every error.\n");
+  const said = t.mock.method(console, "error", () => {});
+  const r = repoContext({ root: dir, files: [{ filename: "a.js", status: "modified", patch: "@@ -1 +1 @@\n-oldThing()\n+next()" }] }, join(dir, "cache"));
+  assert.deepEqual([r.mentions, r.standards.map((s) => s.file)], [[], ["CLAUDE.md"]]);
+  assert.match(said.mock.calls[0].arguments[0], /couldn't search the rest of the repository/);
 });

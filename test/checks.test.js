@@ -123,3 +123,50 @@ test("a check's prompt stays under the budget, however big the files it pulls in
   assert.equal(sizes.length, 1);
   assert.ok(sizes[0] <= BUDGET, `${sizes[0]} > ${BUDGET}`);
 });
+
+// One fake for the tests below: verify answers come from confirm(suspect, prompt), everything else is the main review.
+const fakeWith = (review, confirm) => {
+  const prompts = [];
+  const answer = ({ system, messages }) => {
+    if (system.includes("check one suspected bug")) {
+      const s = JSON.parse(messages[0].content.split("<suspect>\n")[1].split("\n</suspect>")[0]);
+      prompts.push(messages[0].content);
+      return confirm(s, messages[0].content);
+    }
+    if (system.includes("describe how the change reaches")) return { nodes: [], edges: [] };
+    return review;
+  };
+  return { prompts, client: { beta: { messages: { stream: (p) => ({ finalMessage: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(answer(p)) }] }) }) } } } };
+};
+
+test("two checks confirming one bug on overlapping lines add one issue", async () => {
+  const s = (line, suspect) => ({ file: "src/clean.rs", start_line: null, line, suspect, check: "C." });
+  const { client } = fakeWith({ ...main, suspects: [s(2, "Errors dropped."), s(3, "read_dir failures vanish.")] }, (x) => ({
+    verdict: "confirmed",
+    reason: "R.",
+    issue: issue({ title: x.line === 2 ? "Errors are dropped" : "read_dir failures vanish", start_line: 2, line: x.line === 2 ? 3 : 4 }),
+  }));
+  const r = await reviewChanges(change, { client, intensity: "chill" });
+  assert.equal(r.checks.confirmed, 2);
+  assert.equal(r.issues.length, 1, "lines 2-3 and 2-4 overlap: one bug");
+});
+
+test("an issue spanning many lines counts as already reported for a suspect inside it", async () => {
+  const { prompts, client } = fakeWith(
+    { ...main, issues: [issue({ title: "Whole loop leaks", start_line: 10, line: 40 })], suspects: [{ file: "src/clean.rs", start_line: null, line: 25, suspect: "Leak.", check: "C." }] },
+    () => ({ verdict: "rejected", reason: "Duplicate.", issue: issue({}) })
+  );
+  await reviewChanges(change, { client, intensity: "chill" });
+  assert.match(prompts[0], /<already_reported>\nsrc\/clean\.rs:40: Whole loop leaks\./);
+});
+
+test("a check on a big file sees the lines around its suspect, not just the top", async () => {
+  const text = Array.from({ length: 30_000 }, (_, i) => `let line_${i + 1} = ${i};`).join("\n");
+  const { prompts, client } = fakeWith(
+    { ...main, suspects: [{ file: "src/clean.rs", start_line: null, line: 29_000, suspect: "Late bug.", check: "C." }] },
+    () => ({ verdict: "rejected", reason: "R.", issue: issue({}) })
+  );
+  await reviewChanges({ ...change, contents: { "src/clean.rs": text } }, { client, intensity: "chill" });
+  assert.match(prompts[0], /29000 \| let line_29000 = 28999;/);
+  assert.match(prompts[0], /…\(lines 1-\d+ not shown\)/);
+});

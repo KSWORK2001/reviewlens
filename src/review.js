@@ -247,13 +247,14 @@ ${pr.looseEnds?.length ? `\n<loose_ends>\n${clip(pr.looseEnds.map((n) => `#${n.i
 const CLOSES = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(?:([\w.-]+\/[\w.-]+))?#(\d+)\b/gi;
 export async function linkedIssues(octokit, change) {
   if (change.owner === "local") return [];
-  const text = [change.title, change.body, ...change.commits.map((c) => c.message)].join("\n");
+  // Code isn't a reference: "`Closes #12`" in a code span or fence is an example, not a link.
+  const text = [change.title, change.body, ...change.commits.map((c) => c.message)].join("\n").replace(/```[\s\S]*?```|`[^`\n]*`/g, "");
   const here = `${change.owner}/${change.repo}`.toLowerCase();
-  const numbers = [...new Set([...text.matchAll(CLOSES)].filter((m) => !m[1] || m[1].toLowerCase() === here).map((m) => Number(m[2])))]
-    .filter((n) => n !== change.number)
-    .slice(0, 3);
+  const numbers = [...new Set([...text.matchAll(CLOSES)].filter((m) => !m[1] || m[1].toLowerCase() === here).map((m) => Number(m[2])))].filter((n) => n !== change.number);
+  // Up to three issues, from at most six references, so pull requests among them don't use up the slots.
   const issues = [];
-  for (const issue_number of numbers) {
+  for (const issue_number of numbers.slice(0, 6)) {
+    if (issues.length === 3) break;
     try {
       const { data } = await octokit.rest.issues.get({ owner: change.owner, repo: change.repo, issue_number });
       if (!data.pull_request) issues.push({ number: issue_number, title: data.title, state: data.state, url: data.html_url, body: clip(data.body ?? "", 6_000) });
@@ -434,7 +435,24 @@ const checkable = (pr, contents, file) => contents[file] != null && pr.files.som
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // One file the change touches, in full, with its diff and the lines elsewhere that mention what it edits.
-function fileContext(pr, contents, file) {
+// The numbered file, or when it's too big, a window of it around a line (a suspect's, or a hunk's), so what matters
+// is in view even past the first 200 KB.
+function fileWindow(text, around, max) {
+  const all = numbered(text);
+  if (all.length <= max) return all;
+  const lines = all.split("\n");
+  const center = Math.min(Math.max((around ?? 1) - 1, 0), lines.length - 1);
+  let [lo, hi, size] = [center, center + 1, lines[center].length];
+  while (size < max && (lo > 0 || hi < lines.length)) {
+    if (lo > 0) size += lines[--lo].length + 1;
+    if (hi < lines.length && size < max) size += lines[hi++].length + 1;
+  }
+  return `${lo ? `…(lines 1-${lo} not shown)\n` : ""}${lines.slice(lo, hi).join("\n")}${hi < lines.length ? `\n…(lines ${hi + 1}-${lines.length} not shown)` : ""}`;
+}
+// The first line a file's diff changes, in the new file.
+const firstChanged = (f) => Number(/^@@ -\d+(?:,\d+)? \+(\d+)/m.exec(f.patch ?? "")?.[1] ?? 1);
+
+function fileContext(pr, contents, file, around) {
   const f = pr.files.find((x) => x.filename === file);
   // Where the names this file removes or edits appear: elsewhere in the repository (from the search), and in the
   // change's other files, which the search leaves out because the review already has them.
@@ -452,7 +470,7 @@ function fileContext(pr, contents, file) {
   const related = [...callers, ...outside.slice(0, 60 - callers.length)];
   return `${header(pr)}
 <file path="${file}">
-${clip(numbered(contents[file]), BUDGET / 2)}
+${fileWindow(contents[file], around ?? firstChanged(f), BUDGET / 2)}
 </file>
 
 <diff>
@@ -503,15 +521,16 @@ export async function checkSuspects(pr, contents, found, { client, intensity }) 
   const chosen = suspects.slice(0, CHECKS[intensity]);
   if (chosen.length) console.error(`Checking ${chosen.length} suspected bugs against the code…`);
   const prompt = (s) => {
-    const nearby = found.issues.filter((f) => f.file === s.file && (s.line == null || f.line == null || Math.abs(f.line - s.line) <= 5));
+    const nearby = found.issues.filter((f) => f.file === s.file && (s.line == null || f.line == null || (s.line >= (f.start_line ?? f.line) - 5 && s.line <= f.line + 5)));
     const tail = `${nearby.length ? `\n<already_reported>\n${nearby.map((f) => `${f.file}:${f.line ?? ""}: ${f.title}. ${f.problem}`).join("\n")}\n</already_reported>\n` : ""}\n<suspect>\n${JSON.stringify(s)}\n</suspect>`;
-    const ctx = fileContext(pr, contents, s.file);
+    const ctx = fileContext(pr, contents, s.file, s.line);
     // Under BUDGET in all: the definitions get only the room that's left.
     return `${ctx}${definitions(contents, s.file, s, BUDGET - ctx.length - tail.length - 1_000)}${tail}`;
   };
   const verdicts = await limit(chosen.map((s) => () => ask(prompt(s), VERIFY, VERIFIED)), 4);
-  // Two checks that confirmed the same issue (same file, line and title) add it once.
-  const same = (a, b) => a.file === b.file && a.line === b.line && a.title === b.title;
+  // Two checks run at once can confirm the same bug from two suspects: overlapping lines in one file are one issue.
+  const span = (f) => [f.start_line ?? f.line, f.line];
+  const same = (a, b) => a.file === b.file && (a.line == null || b.line == null ? a.title === b.title : span(a)[0] <= span(b)[1] && span(b)[0] <= span(a)[1]);
   const issues = [];
   for (const v of verdicts) if (v?.verdict === "confirmed" && !issues.some((f) => same(v.issue, f))) issues.push(v.issue);
   const confirmed = verdicts.filter((v) => v?.verdict === "confirmed").length;
@@ -539,13 +558,25 @@ const MAPPED = obj({
 
 async function checkSpec(pr, client, intensity) {
   if (!pr.linked?.length) return null;
+  // Every changed file is named; their diffs go in whole, one by one, while they fit, and the rest are named as left
+  // out, so the check (and the page) can tell "not done" from "not seen".
   const top = header(pr);
-  const prompt = `${top}\n<combined_diff>\n${clip(fileDiffs(pr.files), BUDGET - top.length - 2_000)}</combined_diff>\n`;
+  const names = pr.files.map((f) => f.filename).join("\n");
+  let room = BUDGET - top.length - names.length - 4_000;
+  const shown = [];
+  const omitted = [];
+  for (const f of pr.files) {
+    const d = fileDiffs([f]);
+    if (d.length <= room) (room -= d.length), shown.push(d);
+    else omitted.push(f.filename);
+  }
+  const left = omitted.length ? `\n<not_shown>\nThese files' diffs didn't fit; say partial for a requirement that may be in them:\n${omitted.join("\n")}\n</not_shown>\n` : "";
+  const prompt = `${top}\n<files>\n${names}\n</files>\n<combined_diff>\n${shown.join("")}</combined_diff>\n${left}`;
   const r = await askClaude(prompt, client, { system: `${SYSTEM}\n\n${INTENSITIES[intensity]}\n\n${SPEC}`, schema: SPECCED }).catch((err) => {
     console.error(`The check against the linked issue failed and was skipped: ${err.message}`);
     return null;
   });
-  return r?.spec ?? null;
+  return r?.spec ? { spec: r.spec, omitted } : null;
 }
 
 async function mapImpact(pr, ai, client, intensity) {
@@ -563,7 +594,9 @@ async function mapImpact(pr, ai, client, intensity) {
   const nodes = (r?.nodes ?? []).filter((n, i, all) => all.findIndex((m) => m.id === n.id) === i).slice(0, 9);
   const ids = new Set(nodes.map((n) => n.id));
   const edges = (r?.edges ?? []).filter((e) => ids.has(e.from) && ids.has(e.to) && e.from !== e.to).slice(0, 10);
-  return nodes.length >= 3 ? { nodes, edges } : null;
+  // A map needs something outside the change: what uses it or what it left behind. Otherwise a list says as much.
+  const outside = nodes.some((n) => n.role === "caller" || n.role === "left_behind");
+  return nodes.length >= 3 && outside ? { nodes, edges } : null;
 }
 
 export async function reviewPullRequest(octokit, target, options) {
@@ -607,5 +640,5 @@ export async function reviewChanges({ contents, ...change }, { client, intensity
     c.summary = commitSummaries.find((s) => s.sha.length >= 7 && c.sha.startsWith(s.sha))?.summary ?? "";
   }
   const [spec, impact] = await Promise.all([checkSpec(pr, client, intensity), mapImpact(pr, ai, client, intensity)]);
-  return { ...pr, ...review, looseEndsDone, intensity, parts: prompts.length, checks: checked.checks, spec, impact, model: MODEL, createdAt: new Date().toISOString() };
+  return { ...pr, ...review, looseEndsDone, intensity, parts: prompts.length, checks: checked.checks, spec: spec?.spec ?? null, specOmitted: spec?.omitted ?? [], impact, model: MODEL, createdAt: new Date().toISOString() };
 }

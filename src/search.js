@@ -36,13 +36,18 @@ export function namesFromDiff(files) {
     e.files.add(file);
     map.set(word, e);
   };
+  const DEFINES = /\b(?:fn|function|def|func|class|struct|interface|impl)\s+([A-Za-z_]\w{3,})/;
   for (const f of files) {
     for (const line of (f.patch ?? "").split("\n")) {
       if (line.startsWith("+")) for (const w of line.match(IDENT) ?? []) added.add(w);
-      else if (line.startsWith("-")) for (const w of line.match(IDENT) ?? []) note(removed, w, f.filename);
-      else if (line.startsWith("@@")) {
+      else if (line.startsWith("-")) {
+        for (const w of line.match(IDENT) ?? []) note(removed, w, f.filename);
+        // A definition whose line changed, like `function foo(a)` becoming `function foo(a, b)`: its callers matter.
+        const defined = DEFINES.exec(line)?.[1];
+        if (defined) note(edited, defined, f.filename);
+      } else if (line.startsWith("@@")) {
         const context = line.replace(/^@@[^@]*@@/, "");
-        const name = /\b(?:fn|function|def|func|class|struct|interface|impl)\s+([A-Za-z_]\w{3,})/.exec(context)?.[1] ?? /([A-Za-z_]\w{3,})\s*\(/.exec(context)?.[1];
+        const name = DEFINES.exec(context)?.[1] ?? /([A-Za-z_]\w{3,})\s*\(/.exec(context)?.[1];
         if (name) note(edited, name, f.filename);
       }
     }
@@ -141,9 +146,12 @@ function evict(cacheDir, keep) {
         return [];
       }
     });
+    // Only folders named like a snapshot (`owner--repo--<12 hex>`) or its unpacking folder: anything else under
+    // DATA_DIR is the user's, and is never touched.
+    const ours = entries.filter(([n]) => /^.+--.+--[0-9a-f]{12}(?:\.part(?:-\d+)?)?$/.test(n));
     const unpacking = (n) => /\.part(?:-\d+)?$/.test(n);
-    for (const [n, mtime] of entries) if (unpacking(n) && Date.now() - mtime > 3_600_000) rmSync(join(cacheDir, n), { recursive: true, force: true });
-    const used = entries.filter(([n]) => !unpacking(n) && join(cacheDir, n) !== keep).sort((a, b) => b[1] - a[1]);
+    for (const [n, mtime] of ours) if (unpacking(n) && Date.now() - mtime > 3_600_000) rmSync(join(cacheDir, n), { recursive: true, force: true });
+    const used = ours.filter(([n]) => !unpacking(n) && join(cacheDir, n) !== keep).sort((a, b) => b[1] - a[1]);
     for (const [n] of used.slice(2)) rmSync(join(cacheDir, n), { recursive: true, force: true });
   } catch (err) {
     console.error(`ReviewLens couldn't tidy its snapshot cache: ${err.message}`);
@@ -180,7 +188,8 @@ export function repoStandards(dir, { exclude = new Set() } = {}) {
   const decisions = DECISIONS.flatMap((d) => {
     if (!inside(d)) return [];
     try {
-      return readdirSync(join(dir, d)).filter((n) => n.endsWith(".md")).sort().map((n) => `${d}/${n}`);
+      // Newest first: a later record may replace an older one, so it's the one to keep when there are too many.
+      return readdirSync(join(dir, d)).filter((n) => n.endsWith(".md")).sort().reverse().map((n) => `${d}/${n}`);
     } catch {
       return [];
     }
@@ -195,12 +204,26 @@ export function repoStandards(dir, { exclude = new Set() } = {}) {
 // head for a pull request. Best effort: a review that can't get these still reviews the change itself.
 export function repoContext(changes, cacheDir) {
   const names = namesFromDiff(changes.files);
+  const why = (err) => String(err.stderr || err.message).trim().slice(0, 200);
+  let dir;
   try {
-    const dir = changes.root ?? fetchSnapshot(cacheDir, changes);
-    const exclude = new Set(changes.files.map((f) => f.filename));
-    return { mentions: searchRepo(dir, names, { exclude, index: Boolean(changes.root) }), standards: repoStandards(dir, { exclude }) };
+    dir = changes.root ?? fetchSnapshot(cacheDir, changes);
   } catch (err) {
-    console.error(`ReviewLens couldn't read the rest of the repository, so this review sees only the change: ${String(err.stderr || err.message).trim().slice(0, 200)}`);
+    console.error(`ReviewLens couldn't read the rest of the repository, so this review sees only the change: ${why(err)}`);
     return { mentions: [], standards: [] };
+  }
+  const exclude = new Set(changes.files.map((f) => f.filename));
+  // A failed search costs only the mentions: the standards are plain files, read either way.
+  let mentions = [];
+  try {
+    mentions = searchRepo(dir, names, { exclude, index: Boolean(changes.root) });
+  } catch (err) {
+    console.error(`ReviewLens couldn't search the rest of the repository for leftovers: ${why(err)}`);
+  }
+  try {
+    return { mentions, standards: repoStandards(dir, { exclude }) };
+  } catch (err) {
+    console.error(`ReviewLens couldn't read the repository's standards: ${why(err)}`);
+    return { mentions, standards: [] };
   }
 }
