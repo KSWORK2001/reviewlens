@@ -59,8 +59,8 @@ Add `--chill`, `--moderate` or `--assertive` to any of these for one review. The
 
 | Intensity | Reviews |
 | --- | --- |
-| Chill | Only what a careful reviewer would block on or clearly ask to change: critical and important issues, five at most, up to three questions |
-| Moderate (default) | Critical and important issues, and minor ones worth the author's time, up to five questions |
+| Chill | What a careful reviewer would block on or clearly ask to change, plus mentions the change left stale; other minor issues and style are skipped. Up to three questions. No hunt, and at most 8 suspects checked |
+| Moderate (default) | Every critical and important issue, and minor ones worth the author's time. Up to five questions |
 | Assertive | Every real issue, minor ones included (naming, duplication, missing tests and docs), challenges design choices, up to eight questions |
 
 The full name is `/reviewlens:reviewlens`, if another command is also called `reviewlens`. A big change takes a few minutes. Every review is listed, newest first, in `~/.reviewlens/index.html`.

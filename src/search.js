@@ -2,7 +2,7 @@
 // searches the rest of the repository at the head commit for them, so the reviewer, which has no tools, still sees
 // the docs, copy and callers the change left behind.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 
 const IDENT = /[A-Za-z_][A-Za-z0-9_]{3,}/g;
@@ -46,8 +46,9 @@ export function namesFromDiff(files) {
         if (name) note(edited, name, f.filename);
       }
     }
+    // A deleted file's name counts when it reads as an identifier; `lib++.h` or `foo[1.md` would only add noise.
     const stem = basename(f.filename, extname(f.filename));
-    if (f.status === "removed" && stem.length >= 4) note(removed, stem, f.filename, 50);
+    if (f.status === "removed" && /^[A-Za-z_]\w{3,}$/.test(stem)) note(removed, stem, f.filename, 50);
   }
   const word = (w) => COMMON.has(w.toLowerCase());
   const keep = (w, e) => !word(w) && (distinctive(w) || e.weight >= 3) && w.length >= 4;
@@ -56,8 +57,11 @@ export function namesFromDiff(files) {
     .map(([w, e]) => ({ term: w, why: "removed", files: [...e.files], weight: e.weight + (distinctive(w) ? 100 : 0) }))
     .sort((a, b) => b.weight - a.weight)
     .slice(0, LIMIT.removed);
+  // An edited function is searched for its callers unless it's already searched as removed. One whose call
+  // changed in the diff (`-f(a)`, `+f(a, b)`) is still edited, and its unchanged callers matter most.
+  const removedNames = new Set(gone.map((n) => n.term));
   const changed = [...edited]
-    .filter(([w]) => !word(w) && !removed.has(w))
+    .filter(([w]) => !word(w) && !removedNames.has(w))
     .map(([w, e]) => ({ term: w, why: "edited", files: [...e.files], weight: e.weight }))
     .sort((a, b) => b.weight - a.weight)
     .slice(0, LIMIT.edited);
@@ -76,7 +80,7 @@ export function searchRepo(dir, names, { exclude = new Set(), index = true } = {
     if (err.status !== 1) throw err; // 1: no matches
   }
   const found = new Map(names.map((n) => [n.term, []]));
-  const words = names.map((n) => [n.term, new RegExp(`\\b${n.term}\\b`)]);
+  const words = names.map((n) => [n.term, new RegExp(`\\b${n.term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`)]);
   for (const row of out.split("\n")) {
     // shortcut: a path containing ":" is misread here; git grep has no unambiguous separator with -n short of -z parsing.
     const m = /^(.+?):(\d+):(.*)$/.exec(row);
@@ -89,10 +93,14 @@ export function searchRepo(dir, names, { exclude = new Set(), index = true } = {
 }
 
 // A pull request's head commit, unpacked once into the cache through `gh`. Its symlinks are deleted, so the search
-// never reads outside the snapshot. shortcut: only the three newest snapshots are kept; raise it if reviews re-fetch.
+// never reads outside the snapshot. shortcut: only the three most recently used snapshots are kept; raise it if reviews re-fetch.
 export function fetchSnapshot(cacheDir, { owner, repo, headSha }) {
   const dir = join(cacheDir, `${owner}--${repo}--${headSha.slice(0, 12)}`);
-  if (existsSync(dir)) return dir;
+  if (existsSync(dir)) {
+    // Marked as just used, so another review's eviction keeps it while this one searches it.
+    utimesSync(dir, new Date(), new Date());
+    return dir;
+  }
   mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
   const part = `${dir}.part`;
   rmSync(part, { recursive: true, force: true });
@@ -106,13 +114,28 @@ export function fetchSnapshot(cacheDir, { owner, repo, headSha }) {
     rmSync(part, { recursive: true, force: true });
     throw err;
   }
-  const old = readdirSync(cacheDir)
-    .filter((n) => !n.endsWith(".part"))
-    .map((n) => [n, statSync(join(cacheDir, n)).mtimeMs])
-    .sort((a, b) => b[1] - a[1])
-    .slice(3);
-  for (const [n] of old) rmSync(join(cacheDir, n), { recursive: true, force: true });
+  evict(cacheDir, dir);
   return dir;
+}
+
+// Best effort: keeps the three most recently used snapshots and the one just made. A folder another review removes
+// meanwhile is skipped, and a failure here never undoes a snapshot that's ready.
+function evict(cacheDir, keep) {
+  try {
+    const used = readdirSync(cacheDir)
+      .filter((n) => !n.endsWith(".part") && join(cacheDir, n) !== keep)
+      .flatMap((n) => {
+        try {
+          return [[n, statSync(join(cacheDir, n)).mtimeMs]];
+        } catch {
+          return [];
+        }
+      })
+      .sort((a, b) => b[1] - a[1]);
+    for (const [n] of used.slice(2)) rmSync(join(cacheDir, n), { recursive: true, force: true });
+  } catch (err) {
+    console.error(`ReviewLens couldn't tidy its snapshot cache: ${err.message}`);
+  }
 }
 
 // The mentions for one review: in the working tree for local changes, in a snapshot of the head for a pull request.

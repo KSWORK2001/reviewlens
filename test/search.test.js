@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fetchSnapshot, namesFromDiff, searchRepo } from "../src/search.js";
@@ -35,6 +35,16 @@ test("names from a diff: removed identifiers and files, and the functions it edi
   assert.equal(by.check, undefined, "re-added, so not removed");
   assert.equal(by.return, undefined, "keywords never count");
   assert.equal(by.newThing, undefined, "added names aren't searched");
+});
+
+test("names from a diff: a function whose call changed is still searched; an odd deleted file name is not a name", () => {
+  const names = namesFromDiff([
+    { filename: "src/model.rs", status: "modified", patch: "@@ -10,3 +10,3 @@ fn ensure_model(tier: &Tier) {\n-  let p = ensure_model(t);\n+  let p = ensure_model(t, true);" },
+    { filename: "include/lib++.h", status: "removed", patch: "@@ -1 +0,0 @@\n-int x;" },
+  ]);
+  const by = Object.fromEntries(names.map((n) => [n.term, n.why]));
+  assert.equal(by.ensure_model, "edited", "its unchanged callers need checking after a signature change");
+  assert.equal(by["lib++"], undefined);
 });
 
 test("search: whole-word mentions outside the changed files; a name used everywhere is a word, not a leftover", (t) => {
@@ -75,6 +85,20 @@ test("a pull request's snapshot: unpacked through gh, with its symlinks deleted 
   assert.equal(fetchSnapshot(join(dir, "cache"), { owner: "o", repo: "r", headSha: "a".repeat(40) }), snap, "cached");
   assert.deepEqual(readdirSync(join(dir, "cache")).filter((n) => n.endsWith(".part")), []);
   assert.ok(lstatSync(snap).isDirectory());
+
+  // A snapshot in use survives another review's eviction: a cache hit marks it as just used. Here "a" is the
+  // oldest of three, so without that mark fetching "d" would evict it.
+  const cache = join(dir, "cache");
+  const name = (c) => `o--r--${c.repeat(12)}`;
+  for (const c of ["b", "c"]) fetchSnapshot(cache, { owner: "o", repo: "r", headSha: c.repeat(40) });
+  const ago = (h) => new Date(Date.now() - h * 3_600_000);
+  utimesSync(join(cache, name("a")), ago(2), ago(2));
+  for (const c of ["b", "c"]) utimesSync(join(cache, name(c)), ago(1), ago(1));
+  assert.equal(fetchSnapshot(cache, { owner: "o", repo: "r", headSha: "a".repeat(40) }), join(cache, name("a")), "a cache hit");
+  fetchSnapshot(cache, { owner: "o", repo: "r", headSha: "d".repeat(40) });
+  const kept = readdirSync(cache).sort();
+  assert.equal(kept.length, 3);
+  assert.ok(kept.includes(name("a")) && kept.includes(name("d")), `kept ${kept.join(", ")}`);
 });
 
 test("mentions go to one part only, and left-behind issues get their own section, numbered after the rest", () => {

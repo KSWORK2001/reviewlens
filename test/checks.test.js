@@ -23,21 +23,22 @@ const main = {
   verdict: { ready: "yes", reasoning: "Small and clear." },
 };
 
-// A fake Claude that answers each pass the way its prompt asks.
-function fakeClaude() {
+// A fake Claude that answers each pass the way its prompt asks. hunted: the suspects a hunt returns.
+const readDir = { file: "src/clean.rs", start_line: null, line: 2, suspect: "read_dir errors are dropped, so an unreadable folder looks empty.", check: "unwrap_or_default on line 2." };
+function fakeClaude({ hunted = [readDir], severity = "critical", review = main } = {}) {
   const asked = [];
   const answer = ({ system, messages }) => {
     if (system.includes("hunt for bugs in the new code")) {
       asked.push("hunt");
-      return { suspects: [{ file: "src/clean.rs", start_line: null, line: 2, suspect: "read_dir errors are dropped, so an unreadable folder looks empty.", check: "unwrap_or_default on line 2." }] };
+      return { suspects: hunted };
     }
     if (system.includes("check one suspected bug")) {
       asked.push("verify");
       const real = messages[0].content.includes("read_dir errors");
-      return { verdict: real ? "confirmed" : "rejected", reason: "R.", issue: issue({ severity: "critical", title: "Unreadable folder is treated as empty", evidence: "Line 2 calls `unwrap_or_default()` on `read_dir`." }) };
+      return { verdict: real ? "confirmed" : "rejected", reason: "R.", issue: issue({ severity, title: "Unreadable folder is treated as empty", evidence: "Line 2 calls `unwrap_or_default()` on `read_dir`." }) };
     }
     asked.push("main");
-    return main;
+    return review;
   };
   const client = { beta: { messages: { stream: (params) => ({ finalMessage: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(answer(params)) }] }) }) } } };
   return { client, asked };
@@ -52,7 +53,7 @@ test("suspects are hunted, checked one by one, and only confirmed ones become is
   const { client, asked } = fakeClaude();
   const r = await reviewChanges(change, { client, intensity: "moderate" });
   assert.deepEqual(asked.sort(), ["hunt", "main", "verify", "verify"], "one hunt for the one risky file, then one check per suspect");
-  assert.deepEqual({ ...r.checks, log: r.checks.log.map((l) => l.verdict) }, { hunted: 1, suspects: 2, confirmed: 1, added: 1, failed: 0, log: ["confirmed", "rejected"] });
+  assert.deepEqual({ ...r.checks, log: r.checks.log.map((l) => l.verdict) }, { hunted: 1, suspects: 2, confirmed: 1, added: 1, failed: 0, log: ["rejected", "confirmed"] }, "the review's own suspects are checked first");
   assert.deepEqual(r.issues.map((f) => f.title), ["Unreadable folder is treated as empty"]);
   assert.equal(r.suspects, undefined, "suspects aren't kept in the saved review");
   assert.deepEqual(r.verdict.ready, "with_fixes", "a confirmed critical issue can't leave the verdict at yes");
@@ -65,4 +66,25 @@ test("suspects are hunted, checked one by one, and only confirmed ones become is
   const chill = fakeClaude();
   await reviewChanges(change, { client: chill.client, intensity: "chill" });
   assert.deepEqual(chill.asked.sort(), ["main", "verify"], "chill hunts nothing, but still checks the review's own suspects");
+});
+
+test("hunts that fill every check still leave room for the review's own suspects", async () => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ ...readDir, line: 100 + i * 10, suspect: `Suspect ${i}.` }));
+  const { client } = fakeClaude({ hunted: many });
+  const r = await reviewChanges(change, { client, intensity: "moderate" });
+  assert.equal(r.checks.suspects, 24);
+  assert.equal(r.checks.log[0].suspect, main.suspects[0].suspect, "the review's own suspect is among the 24, first");
+});
+
+test("a confirmed important issue also moves a one-part verdict off yes", async () => {
+  const { client } = fakeClaude({ severity: "important" });
+  const r = await reviewChanges(change, { client, intensity: "moderate" });
+  assert.equal(r.verdict.ready, "with_fixes");
+});
+
+test("suspects with no line are never taken for one another", async () => {
+  const noLine = (suspect) => ({ file: "src/clean.rs", start_line: null, line: null, suspect, check: "C." });
+  const { client } = fakeClaude({ hunted: [], review: { ...main, suspects: [noLine("First."), noLine("Second.")] } });
+  const r = await reviewChanges(change, { client, intensity: "chill" });
+  assert.deepEqual(r.checks.log.map((l) => l.suspect), ["First.", "Second."]);
 });

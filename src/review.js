@@ -384,20 +384,24 @@ const HUNTED = obj({ suspects: list(SUSPECT) });
 const VERIFY = `This time your job is narrower: check one suspected bug against the code. You get the change's header, the suspect, the file in full with line numbers, its diff, lines elsewhere that call or mention what it edits, and any other changed file that defines a function the suspect names. confirmed: the code really fails this way for an input or situation you can name from what you see. rejected: it doesn't, or confirming it needs code you can't see. reason: why, 30 words at most. When confirmed, write the issue as the review would, with evidence naming what you checked. When rejected, keep the issue fields short; they're discarded.`;
 const VERIFIED = obj({ verdict: { type: "string", enum: ["confirmed", "rejected"] }, reason: str("30 words at most"), issue: ISSUE });
 
+// A file the change touches and that has text to check (not removed, binary, or outside the change).
+const checkable = (pr, contents, file) => contents[file] != null && pr.files.some((x) => x.filename === file);
+// Regex-safe, for names that come from a model or a file name.
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 // One file the change touches, in full, with its diff and the lines elsewhere that mention what it edits.
-// null for a file with no text to check (removed, binary, or not in the change).
 function fileContext(pr, contents, file) {
   const f = pr.files.find((x) => x.filename === file);
-  if (!f || contents[file] == null) return null;
   // Where the names this file removes or edits appear: elsewhere in the repository (from the search), and in the
   // change's other files, which the search leaves out because the review already has them.
   const names = (pr.mentions ?? []).filter((m) => m.files.includes(file));
   const outside = names.flatMap((m) => m.hits.map((h) => `${h.file}:${h.line}: ${h.text}`));
   const terms = [...new Set([...names.map((m) => m.term), ...namesIn(f)])];
-  const inChange = terms.length
+  const named = terms.length ? new RegExp(`\\b(?:${terms.map(escape).join("|")})\\b`) : null;
+  const inChange = named
     ? Object.entries(contents)
         .filter(([other]) => other !== file)
-        .flatMap(([other, text]) => text.split("\n").flatMap((l, i) => (terms.some((t) => new RegExp(`\\b${t}\\b`).test(l)) ? [`${other}:${i + 1}: ${l.trim().slice(0, 200)}`] : [])))
+        .flatMap(([other, text]) => text.split("\n").flatMap((l, i) => (named.test(l) ? [`${other}:${i + 1}: ${l.trim().slice(0, 200)}`] : [])))
     : [];
   const related = [...outside, ...inChange].slice(0, 60);
   return `${header(pr)}
@@ -429,8 +433,9 @@ function definitions(contents, file, s) {
 }
 // The functions a file's hunks edit, by the name git puts after each hunk header.
 const namesIn = (f) => [...(f.patch ?? "").matchAll(/^@@[^@]*@@.*?\b(?:fn|function|def|func|class|struct|impl)\s+([A-Za-z_]\w{3,})/gm)].map((m) => m[1]);
-// The same place: same file, within three lines.
-const near = (a, b) => a.file === b.file && Math.abs((a.line ?? 0) - (b.line ?? 0)) <= 3;
+// The same place: same file, both with a line, within three lines of each other. Findings with no line are never
+// taken for one another.
+const near = (a, b) => a.file === b.file && a.line != null && b.line != null && Math.abs(a.line - b.line) <= 3;
 
 export async function checkSuspects(pr, contents, found, { client, intensity }) {
   const system = `${SYSTEM}\n\n${INTENSITIES[intensity]}`;
@@ -441,13 +446,15 @@ export async function checkSuspects(pr, contents, found, { client, intensity }) 
       console.error(`A closer check failed and was skipped: ${err.message}`);
       return null;
     });
-  const hunted = riskyFiles(pr.files, HUNTS[intensity]).filter((f) => fileContext(pr, contents, f.filename));
+  const hunted = riskyFiles(pr.files, HUNTS[intensity]).filter((f) => checkable(pr, contents, f.filename));
   const hunts = await limit(hunted.map((f) => async () => ((await ask(fileContext(pr, contents, f.filename), HUNT, HUNTED))?.suspects ?? []).map((s) => ({ ...s, file: s.file || f.filename }))), 4);
-  // Round-robin across the hunted files, so the first file's suspects don't use up every check.
-  const interleaved = Array.from({ length: Math.max(0, ...hunts.map((h) => h.length)) }, (_, i) => hunts.flatMap((h) => h[i] ?? [])).flat();
+  // Round-robin across the review's own suspects and each hunted file's, the review's first, so no one list uses up
+  // every check.
+  const lists = [found.suspects, ...hunts];
+  const interleaved = Array.from({ length: Math.max(0, ...lists.map((l) => l.length)) }, (_, i) => lists.flatMap((l) => l[i] ?? []));
   const suspects = [];
-  for (const s of [...interleaved, ...found.suspects]) {
-    if (fileContext(pr, contents, s.file) && !suspects.some((t) => near(s, t)) && !found.issues.some((f) => near(s, f))) suspects.push(s);
+  for (const s of interleaved.flat()) {
+    if (checkable(pr, contents, s.file) && !suspects.some((t) => near(s, t)) && !found.issues.some((f) => near(s, f))) suspects.push(s);
   }
   const chosen = suspects.slice(0, CHECKS[intensity]);
   if (chosen.length) console.error(`Checking ${chosen.length} suspected bugs against the code…`);
@@ -487,9 +494,9 @@ export async function reviewChanges({ contents, ...change }, { client, intensity
     ai.issues.push(...checked.issues);
     ai.questions = ai.questions.slice(0, QUESTIONS[intensity]);
   } else {
-    // The verdict was written before the checks, so a confirmed critical issue can't leave it at "yes".
-    const critical = checked.issues.find((f) => f.severity === "critical");
-    if (critical && ai.verdict.ready === "yes") ai.verdict = { ready: "with_fixes", reasoning: `${ai.verdict.reasoning} A closer check found: ${critical.title}.` };
+    // The verdict was written before the checks, so a confirmed critical or important issue can't leave it at "yes".
+    const serious = checked.issues.find((f) => f.severity === "critical") ?? checked.issues.find((f) => f.severity === "important");
+    if (serious && ai.verdict.ready === "yes") ai.verdict = { ready: "with_fixes", reasoning: `${ai.verdict.reasoning} A closer check found: ${serious.title}.` };
   }
   const { commits: commitSummaries, loose_ends_done: done, suspects: _, ...review } = ai;
   // Only real IDs, each once, however many parts named it.
