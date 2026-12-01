@@ -102,6 +102,7 @@ test("parseArgs: the plugin setting, a one-off override, and a setting that neve
   assert.equal(parseArgs(["--intensity", "chill", "--assertive"]).intensity, "assertive");
   assert.equal(parseArgs(["--intensity", "${user_config.intensity}"]).intensity, "moderate");
   assert.equal(parseArgs(["--intensity", ""]).intensity, "moderate");
+  assert.equal(parseArgs(["--intensity", " Chill"]).intensity, "chill");
   assert.deepEqual(parseArgs(["act", "id", "approve", "--issues", "1,3"]).picks, [1, 3]);
   assert.throws(() => parseArgs(["--issues", "one"]), /issue numbers like 1,3/);
 });
