@@ -13,8 +13,10 @@ const saves = (f) => (f.kind === "lean" && f.lines_saved > 0 ? f.lines_saved : 0
 const CATEGORY = { security: "Security", stability: "Stability", data: "Data integrity", correctness: "Correctness", performance: "Performance", maintainability: "Maintainability" };
 const EFFORT = { quick_win: "Quick win", heavy_lift: "Heavy lift", low_value: "Low value" };
 // ponytail's kind, then what it harms and the effort to fix: "Bug · Correctness · Quick win". Older reviews have only the kind.
-const kindLabel = (f) =>
-  [[KIND[f.kind], saves(f) && `−${plural(saves(f), "line")}`].filter(Boolean).join(", "), CATEGORY[f.category], EFFORT[f.effort]].filter(Boolean).join(" · ");
+const kindParts = (f) => [[KIND[f.kind], saves(f) && `−${plural(saves(f), "line")}`].filter(Boolean).join(", "), CATEGORY[f.category], EFFORT[f.effort]].filter(Boolean);
+const kindLabel = (f) => kindParts(f).join(" · ");
+// On the page each part is its own tag, so no line of meta is joined by dots.
+const kindChips = (f) => kindParts(f).map((k) => `<span class="chip">${esc(k)}</span>`).join("");
 // What the closer checks did, and what the review didn't do: it reads code, it never builds or runs it.
 const checksLine = (c) =>
   `${c.suspects ? `${plural(c.suspects, "suspect")} checked against the code, ${c.confirmed} confirmed${c.added != null && c.added < c.confirmed ? `, ${c.added} of them new` : ""}` : "no suspects to check"}${c.failed ? ` (${plural(c.failed, "check")} failed)` : ""}. Static: nothing was built or run.`;
@@ -286,7 +288,8 @@ export function reviewMarkdown(r, dashboardUrl) {
 
 // ---------- dashboard ----------
 
-// The stylesheet (Hallmark, Console theme) and its fonts ship with ReviewLens: the pages' CSP allows no other origin.
+// The stylesheet (the ReviewLens website's system, by Hallmark) and its fonts ship with ReviewLens: the pages' CSP
+// allows no other origin.
 const CSS = readFileSync(new URL("./dashboard.css", import.meta.url), "utf8");
 const font = (name) => readFileSync(new URL(`./fonts/${name}`, import.meta.url));
 export const ASSETS = {
@@ -314,6 +317,7 @@ const messageHtml = (msg) =>
         : `<p>${esc(block.replace(/\n(?![-*\s])/g, " "))}</p>`
     )
     .join("");
+const EYE = `<span class="mark__eye" aria-hidden="true"></span>`;
 const byline = (r) =>
   `<p class="byline"><span class="person">${esc(r.author)}</span> wants to merge <code>${esc(r.head)}</code> into <code>${esc(r.base)}</code> in ${r.url ? `<a href="${esc(r.url)}">${esc(repoRef(r))}</a>` : esc(repoRef(r))}.</p>`;
 
@@ -321,9 +325,9 @@ function page(r, base, { title, description, current, body }) {
   const tab = (href, label, key) => `<a href="${href}"${current === key ? ' aria-current="page"' : ""}>${label}</a>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(description)}"><style>${CSS}</style></head>
 <body><a class="skip" href="#main">Skip to the content</a>
-<header class="bar"><div class="container bar__in"><a class="mark" href="${base}" aria-label="ReviewLens, back to the review">ReviewLens</a>
+<header class="bar"><div class="container bar__in"><a class="mark" href="${base}" aria-label="ReviewLens, back to the review">${EYE}ReviewLens</a>
 <nav class="tabs" aria-label="This review">${tab(base, "Review", "review")}${tab(`${base}/c/all`, "All changes", "all")}</nav>
-${r.actions ? `<a class="btn" href="${base}#act">Approve, merge or comment</a>` : ""}${r.url ? `<a class="btn${r.actions ? " btn--next" : ""}" href="${esc(r.url)}">Open on GitHub</a>` : ""}</div></header>
+<div class="bar__acts">${r.url ? `<a class="bar__link" href="${esc(r.url)}">Open on GitHub</a>` : ""}${r.actions ? `<a class="btn" href="${base}#act">Approve, merge or comment</a>` : ""}</div></div></header>
 ${body}</body></html>`;
 }
 
@@ -345,7 +349,7 @@ export function renderOverview(r, base) {
   };
   const spec = r.spec?.length
     ? `<h2 class="section-h" id="spec">Against ${r.linked.map((i) => `<a href="${esc(i.url)}">#${i.number}</a>`).join(", ")}</h2><ol class="panel ledger">${r.spec
-        .map((s) => `<li class="issue"><div class="issue__n mono" aria-hidden="true">${SPEC_ICON[s.status]}</div><div class="issue__body"><div class="issue__head"><h3 class="issue__title">${text(s.requirement)}</h3><span class="chip">${SPEC_STATUS[s.status]}</span></div>${s.note ? `<p>${text(s.note)}</p>` : ""}</div></li>`)
+        .map((s, i) => `<li class="issue spec-${s.status}"><div class="issue__n mono">${i + 1}</div><div class="issue__body"><div class="issue__head"><h3 class="issue__title">${text(s.requirement)}</h3><span class="chip">${SPEC_STATUS[s.status]}</span></div>${s.note ? `<p>${text(s.note)}</p>` : ""}</div></li>`)
         .join("")}</ol>${r.specOmitted?.length ? `<p class="byline">${esc(notSeen(r))}</p>` : ""}`
     : "";
   const map = r.impact ? impactMap(r.impact) : "";
@@ -368,7 +372,7 @@ export function renderOverview(r, base) {
     SEVERITIES.filter((s) => list.some((f) => f.severity === s))
       .map(
         (s) => `<section class="group" id="${prefix}${s}" aria-labelledby="${prefix}${s}-h"><h3 class="group__h" id="${prefix}${s}-h">${GROUP[s]}</h3>
-<ol class="panel ledger">${list.filter((f) => f.severity === s).map((f) => `<li class="issue" id="issue-${f.n}">${record(f, `<h4 class="issue__title">${text(f.title)}</h4>${kindLabel(f) ? `<span class="chip">${esc(kindLabel(f))}</span>` : ""}${where(f)}`)}</li>`).join("")}</ol></section>`
+<ol class="panel ledger">${list.filter((f) => f.severity === s).map((f) => `<li class="issue" id="issue-${f.n}">${record(f, `<h4 class="issue__title">${text(f.title)}</h4>${kindChips(f)}${where(f)}`)}</li>`).join("")}</ol></section>`
       )
       .join("");
   const own = issues.filter((f) => !leftBehind(f));
@@ -407,13 +411,20 @@ export function renderOverview(r, base) {
     )
     .join("");
   const v = r.verdict.ready;
+  // The verdict is punched among the three, the way the website's tag marks it; the heading says it in words.
+  const punches = Object.keys(READY).map((k) => `<li${k === v ? ' class="is-punched"' : ""}>${READY[k]}</li>`).join("");
+  const stub = r.actions
+    ? `<div class="tag__stub"><h3>Your sign-off</h3><p class="tag__line" aria-hidden="true"></p><a href="#act">Approve, merge or comment</a><p class="tag__fine">Nothing reaches GitHub until you confirm there.</p></div>`
+    : "";
+  const tag = `<section class="tag${stub ? " tag--stub" : ""}" aria-labelledby="verdict-h"><div class="tag__eyelet" aria-hidden="true"></div><div class="tag__print">
+<h2 class="visually-hidden" id="verdict-h">Verdict: ${READY[v]}</h2><ul class="punches is-${v}" aria-hidden="true">${punches}</ul><p class="tag__why">${text(r.verdict.reasoning)}</p><dl class="counts">${counts}</dl></div>${stub}</section>`;
   return page(r, base, {
     title: `Review of ${ref(r)}: ${r.title}`,
     description: `ReviewLens review of ${repoRef(r)}: ${READY[v].toLowerCase()}, ${plural(issues.length, "issue")}.`,
     current: "review",
     body: `<main id="main" class="container page review"><div class="review__main">
 <header class="head"><h1>${esc(r.title)}</h1>${byline(r)}<p class="lede">${text(r.summary)}</p></header>
-<section class="panel verdict" aria-label="Verdict"><div class="verdict__top"><h2 class="verdict__value is-${v}">${READY[v]}</h2><p class="verdict__why">${text(r.verdict.reasoning)}</p></div><dl class="counts">${counts}</dl></section>
+${tag}
 ${walkthrough}${map ? `<h2 class="section-h" id="impact">What it reaches</h2>${map}` : ""}${spec}<h2 class="section-h">Issues</h2>${groups(own, "") || `<p class="empty">No issues found in the ${r.files.length} files reviewed.</p>`}${behindHtml}
 ${questions}${looseEnds}${notes.length ? `<div class="panel notes${notes.length > 1 ? " notes--two" : ""}">${notes.join("")}</div>` : ""}
 ${r.actions ? actionsPanel(r, issues) : ""}</div><aside class="rail" aria-label="About this pull request"><dl class="panel facts">${facts.map(([k, val]) => `<div><dt>${k}</dt><dd>${val}</dd></div>`).join("")}</dl>
@@ -446,7 +457,7 @@ function actionsPanel(r, issues) {
     form("status", "Status", choose("Change it", "status", Object.fromEntries(statuses.map((s) => [s, STATUS_LABEL[s]]))), "Preview the change"),
     issues.length && form("issue", "Follow-up issue", `<p class="act__hint">For issues left for later so this can merge on time.</p>${pick("Issues to follow up")}${write("note", "Opening note (optional)", "act-note")}<label><input type="checkbox" name="loose" value="yes" checked> Also note it as a loose end</label>`, "Preview the issue", true),
   ].filter(Boolean);
-  return `<h2 class="section-h" id="act">Act on this pull request</h2><p class="act__note">Each button opens a new tab that shows exactly what will happen. Nothing reaches GitHub until you confirm there.</p><div class="panel act">${forms.join("")}</div>`;
+  return `<section class="sign" aria-labelledby="act"><h2 class="section-h" id="act">Act on this pull request</h2><p class="act__note">Each button opens a new tab that shows exactly what will happen. Nothing reaches GitHub until you confirm there.</p><div class="panel act">${forms.join("")}</div></section>`;
 }
 
 // The page server's own pages: what an action will do, with the button that does it, and what happened.
@@ -457,15 +468,15 @@ export function actionPage(r, { title, body, act, fields, button }) {
     : `<p class="act__note">You can close this tab.</p>`;
   const about = r ? `<p class="byline"><a href="${esc(r.url)}">${esc(repoRef(r))}</a>: ${esc(r.title)}</p>` : "";
   return standalone(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${CSS}</style></head>
-<body><header class="bar"><div class="container bar__in"><span class="mark">ReviewLens</span></div></header>
-<main id="main" class="container page confirm"><header class="head"><h1>${esc(title)}</h1>${about}</header>${body}${confirm}</main></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(title)}"><style>${CSS}</style></head>
+<body><header class="bar"><div class="container bar__in"><span class="mark">${EYE}ReviewLens</span></div></header>
+<main id="main" class="container page confirm"><header class="head"><h1>${breakable(title)}</h1>${about}</header>${body}${confirm}</main></body></html>`,
     act
   );
 }
 
 const noteRow = (f) =>
-  `<tr class="note" id="note-${f.n}"><td colspan="3"><div class="issue">${record(f, `<h2 class="issue__title">${text(f.title)}</h2><span class="chip sev-${f.severity}">${GROUP[f.severity]}</span>${kindLabel(f) ? `<span class="chip">${esc(kindLabel(f))}</span>` : ""}`)}</div></td></tr>`;
+  `<tr class="note" id="note-${f.n}"><td colspan="3"><div class="issue">${record(f, `<h2 class="issue__title">${text(f.title)}</h2><span class="chip sev-${f.severity}">${GROUP[f.severity]}</span>${kindChips(f)}`)}</div></td></tr>`;
 
 function renderFile(f, i, issues) {
   const placed = new Set();
@@ -569,9 +580,9 @@ export function renderIndex(entries) {
 <p class="commit__sum">${READY[e.ready]}${counts.length ? ` · ${counts.join(", ")}` : ""}</p></li>`;
     })
     .join("");
-  return standalone(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ReviewLens reviews</title><style>${CSS}</style></head>
+  return standalone(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ReviewLens reviews</title><meta name="description" content="Every pull request and local change ReviewLens has reviewed for you, newest first."><style>${CSS}</style></head>
 <body><a class="skip" href="#main">Skip to the content</a>
-<header class="bar"><div class="container bar__in"><span class="mark">ReviewLens</span></div></header>
-<main id="main" class="container page"><header class="head"><h1>Reviews</h1><p class="lede">Every pull request and local change ReviewLens has reviewed for you, newest first.</p></header>
+<header class="bar"><div class="container bar__in"><span class="mark">${EYE}ReviewLens</span></div></header>
+<main id="main" class="container page reviews"><header class="head"><h1>Reviews</h1><p class="lede">Every pull request and local change ReviewLens has reviewed for you, newest first.</p></header>
 ${items ? `<section class="panel commits" aria-label="Reviews"><ol>${items}</ol></section>` : `<p class="empty">No reviews yet.</p>`}</main></body></html>`);
 }
