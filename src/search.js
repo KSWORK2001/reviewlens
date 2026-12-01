@@ -38,17 +38,26 @@ export function namesFromDiff(files) {
   };
   const DEFINES = /\b(?:fn|function|def|func|class|struct|interface|impl)\s+([A-Za-z_]\w{3,})/;
   for (const f of files) {
+    // A changelog line naming what was removed doesn't add it back; only code does.
+    const prose = /\.(?:md|mdx|rst|txt)$/i.test(f.filename);
+    let hunk = null;
     for (const line of (f.patch ?? "").split("\n")) {
-      if (line.startsWith("+")) for (const w of line.match(IDENT) ?? []) added.add(w);
-      else if (line.startsWith("-")) {
+      if (line.startsWith("+")) {
+        if (!prose) for (const w of line.match(IDENT) ?? []) added.add(w);
+      } else if (line.startsWith("-")) {
         for (const w of line.match(IDENT) ?? []) note(removed, w, f.filename);
         // A definition whose line changed, like `function foo(a)` becoming `function foo(a, b)`: its callers matter.
         const defined = DEFINES.exec(line)?.[1];
-        if (defined) note(edited, defined, f.filename);
+        if (defined) note(edited, defined, f.filename, 3);
+        // The function git names after the hunk header is only the one before the hunk; it counts as edited when the
+        // hunk changes lines, not when it only adds code after it.
+        if (hunk) {
+          note(edited, hunk, f.filename);
+          hunk = null;
+        }
       } else if (line.startsWith("@@")) {
         const context = line.replace(/^@@[^@]*@@/, "");
-        const name = DEFINES.exec(context)?.[1] ?? /([A-Za-z_]\w{3,})\s*\(/.exec(context)?.[1];
-        if (name) note(edited, name, f.filename);
+        hunk = DEFINES.exec(context)?.[1] ?? /([A-Za-z_]\w{3,})\s*\(/.exec(context)?.[1] ?? null;
       }
     }
     // A deleted file's name counts when it reads as an identifier; `lib++.h` or `foo[1.md` would only add noise. So
@@ -70,7 +79,7 @@ export function namesFromDiff(files) {
   // changed in the diff (`-f(a)`, `+f(a, b)`) is still edited, and its unchanged callers matter most.
   const removedNames = new Set(gone.map((n) => n.term));
   const changed = [...edited]
-    .filter(([w]) => !word(w) && !removedNames.has(w))
+    .filter(([w, e]) => !removedNames.has(w) && keep(w, e))
     .map(([w, e]) => ({ term: w, why: "edited", files: [...e.files], weight: e.weight }))
     .sort((a, b) => b.weight - a.weight)
     .slice(0, LIMIT.edited);
@@ -105,10 +114,12 @@ export function searchRepo(dir, names, { exclude = new Set(), index = true } = {
 // never reads outside the snapshot. shortcut: only three snapshots are kept, the newest and the two used most recently; raise it if reviews re-fetch.
 export function fetchSnapshot(cacheDir, { owner, repo, headSha }) {
   const dir = join(cacheDir, `${owner}--${repo}--${headSha.slice(0, 12)}`);
-  if (existsSync(dir)) {
+  try {
     // Marked as just used, so another review's eviction keeps it while this one searches it.
     utimesSync(dir, new Date(), new Date());
     return dir;
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err; // not cached, or another review just evicted it: fetch it
   }
   mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
   // Each review unpacks into its own folder, so two reviews of one pull request at once can't touch each other's.
@@ -163,7 +174,8 @@ function evict(cacheDir, keep) {
 // and anything whose real path leaves the repository (a symlinked file or folder) is skipped.
 const STANDARDS = ["CONTRIBUTING.md", "CODING_STANDARDS.md", "STYLEGUIDE.md", "STYLE_GUIDE.md", "CLAUDE.md", "AGENTS.md", "GLOSSARY.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md", ".github/copilot-instructions.md"];
 const DECISIONS = ["docs/adr", "docs/decisions", "adr", "doc/adr"];
-const LIMITS = { standard: 8_000, decision: 800, decisions: 20, total: 24_000 };
+// Decision records keep 6,000 of the 24,000 characters for themselves, so long standards can't push them all out.
+const LIMITS = { standard: 8_000, decision: 800, decisions: 20, total: 24_000, reserved: 6_000 };
 export function repoStandards(dir, { exclude = new Set() } = {}) {
   const root = realpathSync(dir);
   const inside = (path) => {
@@ -188,15 +200,33 @@ export function repoStandards(dir, { exclude = new Set() } = {}) {
   const decisions = DECISIONS.flatMap((d) => {
     if (!inside(d)) return [];
     try {
-      // Newest first: a later record may replace an older one, so it's the one to keep when there are too many.
-      return readdirSync(join(dir, d)).filter((n) => n.endsWith(".md")).sort().reverse().map((n) => `${d}/${n}`);
+      // Newest first, by number (adr-10 after adr-9): a later record may replace an older one, so it's the one to keep.
+      return readdirSync(join(dir, d))
+        .filter((n) => n.endsWith(".md") && !/^(?:readme|index)\.md$|template/i.test(n))
+        .sort((a, b) => b.localeCompare(a, "en", { numeric: true }))
+        .map((n) => `${d}/${n}`);
     } catch {
       return [];
     }
   }).slice(0, LIMITS.decisions);
-  const found = [...STANDARDS.map((f) => [f, read(f, LIMITS.standard)]), ...decisions.map((f) => [f, read(f, LIMITS.decision)])].filter(([, text]) => text);
-  let room = LIMITS.total;
-  return found.flatMap(([file, text]) => (text.length <= room ? ((room -= text.length), [{ file, text }]) : []));
+  const skipped = [];
+  let room = LIMITS.total - LIMITS.reserved;
+  const take = (paths, max) =>
+    paths.flatMap((file) => {
+      const text = read(file, max);
+      if (!text) return [];
+      if (text.length > room) {
+        skipped.push(file);
+        return [];
+      }
+      room -= text.length;
+      return [{ file, text }];
+    });
+  const standards = take(STANDARDS, LIMITS.standard);
+  room += LIMITS.reserved;
+  const found = [...standards, ...take(decisions, LIMITS.decision)];
+  if (skipped.length) console.error(`ReviewLens left out ${skipped.join(", ")} from the repository's standards: they didn't fit.`);
+  return found;
 }
 
 // What the review needs from beyond the change: where the rest of the repository still mentions what it removed or

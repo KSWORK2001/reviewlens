@@ -17,7 +17,7 @@ const kindLabel = (f) =>
   [[KIND[f.kind], saves(f) && `−${plural(saves(f), "line")}`].filter(Boolean).join(", "), CATEGORY[f.category], EFFORT[f.effort]].filter(Boolean).join(" · ");
 // What the closer checks did, and what the review didn't do: it reads code, it never builds or runs it.
 const checksLine = (c) =>
-  `${c.suspects ? `${plural(c.suspects, "suspect")} checked against the code, ${c.confirmed} confirmed${c.added != null && c.added < c.confirmed ? `, ${c.added} of them new` : ""}` : "no suspects to check"}${c.failed ? ` (${c.failed} checks failed)` : ""}. Static: nothing was built or run.`;
+  `${c.suspects ? `${plural(c.suspects, "suspect")} checked against the code, ${c.confirmed} confirmed${c.added != null && c.added < c.confirmed ? `, ${c.added} of them new` : ""}` : "no suspects to check"}${c.failed ? ` (${plural(c.failed, "check")} failed)` : ""}. Static: nothing was built or run.`;
 // Something the change didn't touch but should have: stale docs, copy, callers, old data.
 const leftBehind = (f) => f.scope === "left_behind";
 const linesSaved = (r) => r.issues.reduce((n, f) => n + saves(f), 0);

@@ -241,16 +241,16 @@ ${pr.looseEnds?.length ? `\n<loose_ends>\n${clip(pr.looseEnds.map((n) => `#${n.i
   pr.linked?.length ? `\n<linked_issues>\n${pr.linked.map((i) => `<issue number="${i.number}" state="${i.state}">\n${i.title}\n\n${i.body}\n</issue>`).join("\n")}\n</linked_issues>\n` : ""
 }${pr.standards?.length ? `\n<repo_standards>\n${pr.standards.map((s) => `<standard file="${s.file}">\n${s.text}\n</standard>`).join("\n")}\n</repo_standards>\n` : ""}`;
 
-// The issues a change says it closes ("Closes #12", "fixes owner/repo#7") in its title, description or commits, at
+// The issues a change says it closes ("Closes #12", "fixes owner/repo#7", "resolves https://github.com/o/r/issues/3") in its title, description or commits, at
 // most three, from GitHub. Pull requests and issues it can't read are skipped. Matt Pocock's code-review skill finds
 // its spec the same way.
-const CLOSES = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(?:([\w.-]+\/[\w.-]+))?#(\d+)\b/gi;
+const CLOSES = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(?:https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/|([\w.-]+\/[\w.-]+)?#)(\d+)\b/gi;
 export async function linkedIssues(octokit, change) {
   if (change.owner === "local") return [];
   // Code isn't a reference: "`Closes #12`" in a code span or fence is an example, not a link.
   const text = [change.title, change.body, ...change.commits.map((c) => c.message)].join("\n").replace(/```[\s\S]*?```|`[^`\n]*`/g, "");
   const here = `${change.owner}/${change.repo}`.toLowerCase();
-  const numbers = [...new Set([...text.matchAll(CLOSES)].filter((m) => !m[1] || m[1].toLowerCase() === here).map((m) => Number(m[2])))].filter((n) => n !== change.number);
+  const numbers = [...new Set([...text.matchAll(CLOSES)].filter((m) => !(m[1] ?? m[2]) || (m[1] ?? m[2]).toLowerCase() === here).map((m) => Number(m[3])))].filter((n) => n !== change.number);
   // Up to three issues, from at most six references, so pull requests among them don't use up the slots.
   const issues = [];
   for (const issue_number of numbers.slice(0, 6)) {
@@ -434,13 +434,12 @@ const checkable = (pr, contents, file) => contents[file] != null && pr.files.som
 // Regex-safe, for names that come from a model or a file name.
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// One file the change touches, in full, with its diff and the lines elsewhere that mention what it edits.
 // The numbered file, or when it's too big, a window of it around a line (a suspect's, or a hunk's), so what matters
 // is in view even past the first 200 KB.
 function fileWindow(text, around, max) {
   const all = numbered(text);
   if (all.length <= max) return all;
-  const lines = all.split("\n");
+  const lines = all.split("\n").map((l) => cut(l, max));
   const center = Math.min(Math.max((around ?? 1) - 1, 0), lines.length - 1);
   let [lo, hi, size] = [center, center + 1, lines[center].length];
   while (size < max && (lo > 0 || hi < lines.length)) {
@@ -452,6 +451,7 @@ function fileWindow(text, around, max) {
 // The first line a file's diff changes, in the new file.
 const firstChanged = (f) => Number(/^@@ -\d+(?:,\d+)? \+(\d+)/m.exec(f.patch ?? "")?.[1] ?? 1);
 
+// One file the change touches, in full, with its diff and the lines elsewhere that mention what it edits.
 function fileContext(pr, contents, file, around) {
   const f = pr.files.find((x) => x.filename === file);
   // Where the names this file removes or edits appear: elsewhere in the repository (from the search), and in the
@@ -500,10 +500,8 @@ const namesIn = (f) => [...(f.patch ?? "").matchAll(/^@@[^@]*@@.*?\b(?:fn|functi
 
 export async function checkSuspects(pr, contents, found, { client, intensity }) {
   const system = `${SYSTEM}\n\n${INTENSITIES[intensity]}`;
-  let failed = 0;
   const ask = (prompt, task, schema) =>
     askClaude(prompt, client, { system: `${system}\n\n${task}`, schema }).catch((err) => {
-      failed++;
       console.error(`A closer check failed and was skipped: ${err.message}`);
       return null;
     });
@@ -516,26 +514,39 @@ export async function checkSuspects(pr, contents, found, { client, intensity }) 
   // Only exact repeats are dropped here. A different suspect two lines from another, or from a reported issue, is
   // still checked; its check sees what's already reported nearby and rejects it if it's the same problem.
   const key = (s) => `${s.file}:${s.line}:${s.suspect.trim().toLowerCase()}`;
-  const suspects = [];
-  for (const s of interleaved.flat()) if (checkable(pr, contents, s.file) && !suspects.some((t) => key(t) === key(s))) suspects.push(s);
+  const seen = new Set();
+  const [suspects, skipped] = [[], []];
+  for (const raw of interleaved.flat()) {
+    const s = { ...raw, file: raw.file.replace(/^\.\//, "") };
+    if (seen.has(key(s))) continue;
+    seen.add(key(s));
+    if (checkable(pr, contents, s.file)) suspects.push(s);
+    else skipped.push({ ...s, reason: "not a changed text file, so there's nothing to check it against" });
+  }
   const chosen = suspects.slice(0, CHECKS[intensity]);
+  for (const s of suspects.slice(CHECKS[intensity])) skipped.push({ ...s, reason: `past the ${CHECKS[intensity]} checks this intensity runs` });
   if (chosen.length) console.error(`Checking ${chosen.length} suspected bugs against the code…`);
   const prompt = (s) => {
-    const nearby = found.issues.filter((f) => f.file === s.file && (s.line == null || f.line == null || (s.line >= (f.start_line ?? f.line) - 5 && s.line <= f.line + 5)));
+    const nearby = found.issues.filter((f) => f.file === s.file && (s.line == null || f.line == null || ((s.start_line ?? s.line) <= f.line + 5 && s.line >= (f.start_line ?? f.line) - 5)));
     const tail = `${nearby.length ? `\n<already_reported>\n${nearby.map((f) => `${f.file}:${f.line ?? ""}: ${f.title}. ${f.problem}`).join("\n")}\n</already_reported>\n` : ""}\n<suspect>\n${JSON.stringify(s)}\n</suspect>`;
     const ctx = fileContext(pr, contents, s.file, s.line);
     // Under BUDGET in all: the definitions get only the room that's left.
     return `${ctx}${definitions(contents, s.file, s, BUDGET - ctx.length - tail.length - 1_000)}${tail}`;
   };
   const verdicts = await limit(chosen.map((s) => () => ask(prompt(s), VERIFY, VERIFIED)), 4);
-  // Two checks run at once can confirm the same bug from two suspects: overlapping lines in one file are one issue.
+  // Two checks run at once can confirm the same bug from two suspects, or one the review already reported:
+  // overlapping lines in one file are one issue.
   const span = (f) => [f.start_line ?? f.line, f.line];
   const same = (a, b) => a.file === b.file && (a.line == null || b.line == null ? a.title === b.title : span(a)[0] <= span(b)[1] && span(b)[0] <= span(a)[1]);
   const issues = [];
-  for (const v of verdicts) if (v?.verdict === "confirmed" && !issues.some((f) => same(v.issue, f))) issues.push(v.issue);
+  for (const v of verdicts) if (v?.verdict === "confirmed" && ![...found.issues, ...issues].some((f) => same(v.issue, f))) issues.push(v.issue);
   const confirmed = verdicts.filter((v) => v?.verdict === "confirmed").length;
   // Every suspect and what its check decided, so a review can show what it ruled out, not just what it found.
-  const log = chosen.map((s, i) => ({ file: s.file, line: s.line, suspect: s.suspect, verdict: verdicts[i]?.verdict ?? "failed", reason: verdicts[i]?.reason ?? "" }));
+  const log = [
+    ...chosen.map((s, i) => ({ file: s.file, line: s.line, suspect: s.suspect, verdict: verdicts[i]?.verdict ?? "failed", reason: verdicts[i]?.reason ?? "" })),
+    ...skipped.map((s) => ({ file: s.file, line: s.line, suspect: s.suspect, verdict: "skipped", reason: s.reason })),
+  ];
+  const failed = verdicts.filter((v) => v == null).length;
   return { issues, checks: { hunted: hunted.length, suspects: chosen.length, confirmed, added: issues.length, failed, log } };
 }
 

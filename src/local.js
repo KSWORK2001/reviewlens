@@ -132,13 +132,16 @@ async function save(r, id, web) {
 }
 
 const notesFor = async (repo) => (await loadNotes(DIR)).filter((n) => n.repo === repo);
+// What the review reads beyond the change: where the rest of the repository mentions it, its standards, and the issues it closes.
+const withContext = async (changes, octokit) => Object.assign(changes, repoContext(changes, join(DIR, "repos")), { linked: await linkedIssues(octokit, changes) });
 
 async function reviewOne(arg, { intensity }) {
   const pr = parsePullRequest(arg ?? "", () => repoName(process.cwd()));
-  const changes = pr ? await collectPullRequest(ghOctokit(), pr) : collectLocalChanges(process.cwd(), arg);
+  const octokit = ghOctokit();
+  const changes = pr ? await collectPullRequest(octokit, pr) : collectLocalChanges(process.cwd(), arg);
   if (!changes.files.length) return console.log(`Nothing to review: no changes against \`${changes.base}\`.`);
   console.error(`Reviewing ${changes.files.length} changed files with Claude Code, ${intensity} intensity. A big change takes a few minutes…`);
-  Object.assign(changes, repoContext(changes, join(DIR, "repos")), { linked: await linkedIssues(ghOctokit(), changes) });
+  await withContext(changes, octokit);
   const r = await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${changes.owner}/${changes.repo}`) });
   const id = randomUUID();
   const page = await save(r, id, await pages());
@@ -168,7 +171,7 @@ async function reviewRequested({ intensity }) {
       }
       console.error(`Reviewing ${key}…`);
       const changes = await collectPullRequest(octokit, target);
-      Object.assign(changes, repoContext(changes, join(DIR, "repos")), { linked: await linkedIssues(ghOctokit(), changes) });
+      await withContext(changes, octokit);
       const r = await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${owner}/${repo}`) });
       const id = randomUUID();
       const done = r.looseEndsDone.length ? `, finishes loose ends ${r.looseEndsDone.map((n) => `#${n.id}`).join(" ")}` : "";

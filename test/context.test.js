@@ -1,17 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildPrompts, INTENSITIES, linkedIssues, reviewChanges } from "../src/review.js";
 import { namesFromDiff, repoStandards } from "../src/search.js";
 import { dashboardFiles, impactMap, reviewMarkdown } from "../src/render.js";
-
-const temp = (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "reviewlens-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-};
+import { gitIn, temp } from "./helpers.js";
 
 test("linked issues: the ones a change says it closes, from this repo, issues not PRs", async () => {
   const asked = [];
@@ -104,7 +98,10 @@ test("the spec check and the impact map: their own calls, shown on the page and 
   const page = dashboardFiles(r)["index.html"];
   assert.match(page, /<h2 class="section-h" id="impact">What it reaches<\/h2><figure class="panel map"><svg width="\d+" height="\d+" viewBox="0 0 \d+ \d+" role="img"/);
   assert.match(page, />Uses it<\/text>[\s\S]*>This change<\/text>[\s\S]*>Left behind<\/text>/, "named lanes, left to right");
-  assert.match(page, /<g class="map__node map__node--changed is-focus"[^>]*><rect[^>]*\/><rect class="map__stripe"[^>]*\/><text class="map__label" x="14" y="26">&lt;Retry loop&gt;<\/text><text class="map__tag"[^>]*>changed<\/text>/, "labels escaped, state in words");
+  const focus = page.match(/<g class="map__node map__node--changed is-focus"[^>]*>[\s\S]*?<\/g>/)?.[0] ?? "";
+  assert.match(focus, /class="map__stripe"/, "the risky node is marked");
+  assert.match(focus, /class="map__label"[^>]*>&lt;Retry loop&gt;</, "labels escaped");
+  assert.match(focus, /class="map__tag"[^>]*>changed</, "state in words");
   assert.equal(page.match(/class="map__edge/g).length, 2, "both links cross lanes");
   assert.match(page, /<summary>As a list, with every link<\/summary><ul><li><b>&lt;Retry loop&gt;<\/b> \(Changed, the risk is here\)/);
   assert.match(page, /<h2 class="section-h" id="spec">Against <a href="https:\/\/github\.com\/o\/r\/issues\/12">#12<\/a><\/h2>/);
@@ -154,10 +151,9 @@ test("a linked issue that can't be read is said, not silently dropped", async (t
 });
 
 test("a local rename keeps its old path, so the old name can be searched", async (t) => {
-  const { execFileSync } = await import("node:child_process");
   const { collectLocalChanges } = await import("../src/git.js");
   const dir = temp(t);
-  const git = (...args) => execFileSync("git", ["-c", "user.name=Dev", "-c", "user.email=dev@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir });
+  const git = gitIn(dir);
   git("init", "-q", "-b", "main");
   writeFileSync(join(dir, "oldHelper.js"), "export const help = () => 1;\n".repeat(5));
   git("add", ".");
@@ -165,6 +161,13 @@ test("a local rename keeps its old path, so the old name can be searched", async
   git("mv", "oldHelper.js", "helpers.js");
   const f = collectLocalChanges(dir, "main").files.find((x) => x.filename === "helpers.js");
   assert.deepEqual([f.status, f.previous_filename], ["renamed", "oldHelper.js"]);
+});
+
+test("an issue closed by its full URL is linked too, from this repo only", async () => {
+  const asked = [];
+  const octokit = { rest: { issues: { get: async ({ issue_number }) => (asked.push(issue_number), { data: { title: "T", state: "open", html_url: "u", body: "" } }) } } };
+  await linkedIssues(octokit, { owner: "o", repo: "r", number: 1, title: "t", body: "Closes https://github.com/o/r/issues/21, fixes https://github.com/other/x/issues/4", commits: [] });
+  assert.deepEqual(asked, [21]);
 });
 
 test("pull requests among the references don't use up the three issue slots", async () => {
@@ -187,7 +190,7 @@ test("no map, and no heading, when nothing outside the change is in it", async (
     beta: { messages: { stream: ({ system }) => ({ finalMessage: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(
       system.includes("describe how the change reaches")
         ? { nodes: ["a", "b", "c"].map((id) => ({ id, label: id, role: "changed", note: "n", focus: false })), edges: [{ from: "a", to: "b", label: "x" }] }
-        : system.includes("check the change against") ? { spec: [] } : main
+        : main
     ) }] }) }) } },
   };
   const r = await reviewChanges({ ...change, linked: [] }, { client: inward });

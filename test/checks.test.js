@@ -170,3 +170,38 @@ test("a check on a big file sees the lines around its suspect, not just the top"
   assert.match(prompts[0], /29000 \| let line_29000 = 28999;/);
   assert.match(prompts[0], /…\(lines 1-\d+ not shown\)/);
 });
+
+test("a check never re-adds what the review already reported, and suspects it can't check are logged as skipped", async () => {
+  const s = (file, line, suspect, start_line = null) => ({ file, start_line, line, suspect, check: "C." });
+  const review = {
+    ...main,
+    issues: [issue({ title: "Errors are dropped", start_line: 2, line: 3 }), issue({ title: "Loop leaks", line: 12 })],
+    suspects: [s("./src/clean.rs", 30, "Errors vanish."), s("src/clean.rs", 40, "Whole loop leaks.", 10), s("docs/gone.md", 1, "Docs are stale.")],
+  };
+  const { prompts, client } = fakeWith(review, (x) => ({ verdict: "confirmed", reason: "R.", issue: issue({ title: x.suspect, start_line: 2, line: x.line === 30 ? 3 : 12 }) }));
+  const r = await reviewChanges(change, { client, intensity: "chill" });
+  assert.deepEqual(r.issues.map((f) => f.title), ["Errors are dropped", "Loop leaks"], "both confirmations repeat reported issues");
+  assert.equal(r.verdict.ready, "yes", "and a repeat doesn't move the verdict");
+  assert.deepEqual([r.checks.confirmed, r.checks.added], [2, 0]);
+  assert.deepEqual(r.checks.log.map((l) => [l.file, l.verdict]), [["src/clean.rs", "confirmed"], ["src/clean.rs", "confirmed"], ["docs/gone.md", "skipped"]], "a leading ./ is dropped");
+  assert.match(prompts.find((p) => p.includes("Whole loop leaks.")), /<already_reported>\nsrc\/clean\.rs:12: Loop leaks\./, "a suspect spanning lines 10-40 sees the issue at line 12");
+});
+
+test("a failed hunt isn't a failed check; a failed check is counted once", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const run = async (fails) => {
+    const answer = ({ system }) => {
+      if (system.includes(fails)) throw new Error("usage limit");
+      if (system.includes("hunt for bugs")) return { suspects: [] };
+      if (system.includes("check one suspected bug")) return { verdict: "rejected", reason: "R.", issue: issue({}) };
+      if (system.includes("describe how the change reaches")) return { nodes: [], edges: [] };
+      return main;
+    };
+    const client = { beta: { messages: { stream: (p) => ({ finalMessage: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(answer(p)) }] }) }) } } };
+    return reviewChanges(change, { client, intensity: "moderate" });
+  };
+  assert.equal((await run("hunt for bugs")).checks.failed, 0);
+  const r = await run("check one suspected bug");
+  assert.equal(r.checks.failed, 1);
+  assert.match(reviewMarkdown(r, "file:///x"), /0 confirmed \(1 check failed\)\./);
+});

@@ -1,18 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fetchSnapshot, namesFromDiff, repoContext, repoStandards, searchRepo } from "../src/search.js";
 import { buildPrompts } from "../src/review.js";
 import { reviewMarkdown } from "../src/render.js";
-
-const temp = (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "reviewlens-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-};
+import { gitIn, temp } from "./helpers.js";
 
 // A change that removes a voice feature: `voicePrint` and the word "voice" go, `ensure_model` is edited,
 // and calls.ts is deleted.
@@ -49,7 +43,7 @@ test("names from a diff: a function whose call changed is still searched; an odd
 
 test("search: whole-word mentions outside the changed files; a name used everywhere is a word, not a leftover", (t) => {
   const dir = temp(t);
-  const git = (...args) => execFileSync("git", ["-c", "user.name=Dev", "-c", "user.email=dev@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir });
+  const git = gitIn(dir);
   git("init", "-q");
   mkdirSync(join(dir, "docs"));
   writeFileSync(join(dir, "docs/ARCHITECTURE.md"), "The voicePrint card sits on the Voice page.\nensure_model downloads the model.\nvoicePrinter is unrelated.\n");
@@ -144,13 +138,32 @@ test("a definition whose signature changed is searched for callers, whatever fun
   assert.ok(names.some((n) => n.term === "fetchModel" && n.why === "edited"));
 });
 
-test("the newest decision records are the ones kept", (t) => {
+test("the newest decision records are the ones kept, by number, without templates or indexes", (t) => {
   const dir = temp(t);
   mkdirSync(join(dir, "docs/adr"), { recursive: true });
-  for (let i = 1; i <= 25; i++) writeFileSync(join(dir, `docs/adr/${String(i).padStart(4, "0")}-x.md`), `# ${i}\n`);
+  for (let i = 1; i <= 25; i++) writeFileSync(join(dir, `docs/adr/adr-${i}.md`), `# ${i}\n`);
+  for (const n of ["README.md", "template.md"]) writeFileSync(join(dir, `docs/adr/${n}`), "# Not a decision\n");
   const files = repoStandards(dir).map((s) => s.file);
-  assert.equal(files.length, 20);
-  assert.ok(files.includes("docs/adr/0025-x.md") && !files.includes("docs/adr/0001-x.md"));
+  assert.deepEqual(files, Array.from({ length: 20 }, (_, i) => `docs/adr/adr-${25 - i}.md`), "adr-10 is newer than adr-9");
+});
+
+test("long standards can't push out every decision record, and what doesn't fit is said", (t) => {
+  const dir = temp(t);
+  mkdirSync(join(dir, "docs/adr"), { recursive: true });
+  for (const f of ["CONTRIBUTING.md", "CLAUDE.md", "AGENTS.md"]) writeFileSync(join(dir, f), "r".repeat(7_900));
+  writeFileSync(join(dir, "docs/adr/0001-x.md"), "# Use text only\n");
+  const said = t.mock.method(console, "error", () => {});
+  const files = repoStandards(dir).map((s) => s.file);
+  assert.deepEqual(files, ["CONTRIBUTING.md", "CLAUDE.md", "docs/adr/0001-x.md"]);
+  assert.match(said.mock.calls[0].arguments[0], /left out AGENTS\.md/);
+});
+
+test("a changelog naming what was removed doesn't hide its leftovers, and code added after a function doesn't edit it", () => {
+  const names = namesFromDiff([
+    { filename: "src/a.js", status: "modified", patch: "@@ -1,2 +1,2 @@ function limit(n) {\n-const FOO_LIMIT = 3;\n+const other = 4;\n@@ -20 +20,2 @@ function followUpIssue(r) {\n+  log();" },
+    { filename: "CHANGELOG.md", status: "modified", patch: "@@ -1 +1,2 @@\n+Removed `FOO_LIMIT`." },
+  ]);
+  assert.deepEqual(names.map((n) => [n.term, n.why]), [["FOO_LIMIT", "removed"]], "limit is a plain word; followUpIssue's hunk only adds after it");
 });
 
 test("a failed search still leaves the repository's standards", (t) => {
