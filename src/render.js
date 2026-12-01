@@ -149,6 +149,67 @@ export function followUpIssue(r, { picks = [], note = "" } = {}) {
   };
 }
 
+// ---------- The spec check and the impact map ----------
+
+const SPEC_STATUS = { done: "Done", partial: "Partly done", missing: "Missing", wrong: "Done wrong", unrequested: "Not asked for" };
+const SPEC_ICON = { done: "✅", partial: "🟡", missing: "❌", wrong: "⚠️", unrequested: "➕" };
+const issueRefs = (r) => r.linked.map((i) => `#${i.number}`).join(", ");
+
+const ROLE = { changed: "Changed", added: "Added", removed: "Removed", caller: "Uses it", left_behind: "Left behind" };
+const COLUMN = { caller: 0, changed: 1, added: 1, removed: 1, left_behind: 2 };
+const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+// The impact map as static SVG: what uses the change, what it changes, and what it left behind, left to right.
+// Drawn by the rules of cathrynlavery/diagram-design: each state is carried by text and outline style, color only
+// adds to it, and at most two nodes are in focus. A list of the same nodes and edges follows for screen readers.
+export function impactMap(m) {
+  const W = 210, H = 60, GAP = 70, ROW = 78, PAD = 14;
+  const columns = [0, 1, 2].map((c) => m.nodes.filter((n) => COLUMN[n.role] === c)).filter((c) => c.length);
+  const tallest = Math.max(...columns.map((c) => c.length));
+  const width = columns.length * W + (columns.length - 1) * GAP + PAD * 2;
+  const height = tallest * ROW - (ROW - H) + PAD * 2;
+  const at = new Map();
+  columns.forEach((nodes, col) => {
+    const top = PAD + ((tallest - nodes.length) * ROW) / 2;
+    nodes.forEach((n, row) => at.set(n.id, { x: PAD + col * (W + GAP), y: top + row * ROW, col }));
+  });
+  const focus = new Set(m.nodes.filter((n) => n.focus).slice(0, 2).map((n) => n.id));
+  const edges = m.edges
+    .map((e) => {
+      const a = at.get(e.from);
+      const b = at.get(e.to);
+      const [y1, y2] = [a.y + H / 2, b.y + H / 2];
+      let d, lx, ly;
+      if (a.col === b.col) {
+        // Same column: a loop out to the right.
+        const x = a.x + W;
+        [d, lx, ly] = [`M${x} ${y1} C${x + 44} ${y1}, ${x + 44} ${y2}, ${x + 2} ${y2}`, x + 38, (y1 + y2) / 2];
+      } else {
+        const forward = a.col < b.col;
+        const [x1, x2] = forward ? [a.x + W, b.x - 2] : [a.x, b.x + W + 2];
+        const mx = (x1 + x2) / 2;
+        [d, lx, ly] = [`M${x1} ${y1} C${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`, mx, (y1 + y2) / 2 - 7];
+      }
+      return `<path class="map__edge" d="${d}" marker-end="url(#map-arrow)"/>${e.label ? `<text class="map__elabel" x="${lx}" y="${ly}" text-anchor="middle">${esc(cut(e.label, 18))}</text>` : ""}`;
+    })
+    .join("");
+  const nodes = m.nodes
+    .map((n) => {
+      const p = at.get(n.id);
+      return `<g class="map__node map__node--${n.role}${focus.has(n.id) ? " is-focus" : ""}" transform="translate(${p.x} ${p.y})"><rect width="${W}" height="${H}" rx="8"/><text class="map__label" x="12" y="25">${esc(cut(n.label, 18))}</text><text class="map__note" x="12" y="46">${esc(cut(`${ROLE[n.role]} · ${n.note}`, 27))}</text></g>`;
+    })
+    .join("");
+  const name = new Map(m.nodes.map((n) => [n.id, n.label]));
+  const list = `<ul>${m.nodes.map((n) => `<li><b>${esc(n.label)}</b> (${ROLE[n.role]}${focus.has(n.id) ? ", the risk is here" : ""}): ${esc(n.note)}</li>`).join("")}${m.edges
+    .map((e) => `<li>${esc(name.get(e.from))} → ${esc(name.get(e.to))}${e.label ? `: ${esc(e.label)}` : ""}</li>`)
+    .join("")}</ul>`;
+  const legend = Object.entries(ROLE)
+    .filter(([role]) => m.nodes.some((n) => n.role === role))
+    .map(([role, label]) => `<li class="map__key map__key--${role}">${label}</li>`)
+    .join("");
+  return `<figure class="panel map"><svg viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="map-title map-desc"><title id="map-title">What the change reaches</title><desc id="map-desc">${m.nodes.length} parts of the repository and how they connect; the list below says the same.</desc><defs><marker id="map-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8 z"/></marker></defs>${edges}${nodes}</svg>
+<figcaption><ul class="map__legend">${legend}${focus.size ? `<li class="map__key map__key--focus">Where the risk is</li>` : ""}</ul><details><summary>As a list</summary>${list}</details></figcaption></figure>`;
+}
+
 // The review as Markdown, for the Claude Code chat. The dashboard has the same review plus every diff.
 export function reviewMarkdown(r, dashboardUrl) {
   const issues = numbered(r);
@@ -156,6 +217,7 @@ export function reviewMarkdown(r, dashboardUrl) {
   const out = [`## ReviewLens: ${READY_ICON[v]} ${READY[v]}`, "", prose(r.verdict.reasoning), "", `**What it does:** ${prose(r.summary)}`];
   if (r.assumed_load) out.push("", `**Judged for:** ${prose(r.assumed_load)}`);
   if (r.walkthrough.length) out.push("", "### How it works", "", ...r.walkthrough.map((w) => `- \`${w.file}\`: ${prose(w.what)}`));
+  if (r.spec?.length) out.push("", `### Against ${issueRefs(r)}`, "", ...r.spec.map((s) => `- ${SPEC_ICON[s.status]} **${SPEC_STATUS[s.status]}:** ${prose(s.requirement)}${s.note ? ` · ${prose(s.note)}` : ""}`));
   if (r.strengths.length) out.push("", "### Strengths", "", ...r.strengths.map((s) => `- ${prose(s)}`));
   const bySeverity = (list) =>
     SEVERITIES.flatMap((s) => {
@@ -247,6 +309,11 @@ export function renderOverview(r, base) {
     const i = r.files.findIndex((x) => x.filename === f.file);
     return `<a class="issue__loc mono" href="${esc(i >= 0 ? `${base}/c/all#file-${i}` : fileUrl(r, f))}">${breakable(f.file)}${f.line == null ? "" : `<span class="nowrap">:${f.line}</span>`}</a>`;
   };
+  const spec = r.spec?.length
+    ? `<h2 class="section-h" id="spec">Against ${r.linked.map((i) => `<a href="${esc(i.url)}">#${i.number}</a>`).join(", ")}</h2><ol class="panel ledger">${r.spec
+        .map((s) => `<li class="issue"><div class="issue__n mono" aria-hidden="true">${SPEC_ICON[s.status]}</div><div class="issue__body"><div class="issue__head"><h3 class="issue__title">${text(s.requirement)}</h3><span class="chip">${SPEC_STATUS[s.status]}</span></div>${s.note ? `<p>${text(s.note)}</p>` : ""}</div></li>`)
+        .join("")}</ol>`
+    : "";
   const walkthrough = r.walkthrough.length
     ? `<h2 class="section-h">How it works</h2><ol class="panel ledger">${r.walkthrough.map((w, i) => `<li class="issue"><div class="issue__n mono">${i + 1}</div><div class="issue__body"><div class="issue__head">${fileAt(w)}</div><p>${text(w.what)}</p></div></li>`).join("")}</ol>`
     : "";
@@ -286,6 +353,8 @@ export function renderOverview(r, base) {
   ].filter(Boolean);
   const facts = [
     ["Head commit", `<span class="mono inst">${short(r.headSha)}</span>`],
+    ...(r.linked?.length ? [["Linked issue", r.linked.map((i) => `<a href="${esc(i.url)}">#${i.number}</a> ${esc(cut(i.title, 40))}`).join("<br>")]] : []),
+    ...(r.standards?.length ? [["Repo standards", `<span class="mono">${esc(r.standards.map((s) => s.file.split("/").pop()).slice(0, 4).join(", "))}${r.standards.length > 4 ? ` +${r.standards.length - 4}` : ""}</span>`]] : []),
     ["Files reviewed", `<span class="mono">all ${r.files.length}${r.parts > 1 ? `, in ${r.parts} parts` : ""}</span>`],
     ...(r.checks ? [["Checked", esc(checksLine(r.checks))]] : []),
     ...(linesSaved(r) ? [["Lean", `<span class="mono">about −${plural(linesSaved(r), "line")} possible</span>`]] : []),
@@ -310,7 +379,7 @@ export function renderOverview(r, base) {
     body: `<main id="main" class="container page review"><div class="review__main">
 <header class="head"><h1>${esc(r.title)}</h1>${byline(r)}<p class="lede">${text(r.summary)}</p></header>
 <section class="panel verdict" aria-label="Verdict"><div class="verdict__top"><h2 class="verdict__value is-${v}">${READY[v]}</h2><p class="verdict__why">${text(r.verdict.reasoning)}</p></div><dl class="counts">${counts}</dl></section>
-${walkthrough}<h2 class="section-h">Issues</h2>${groups(own, "") || `<p class="empty">No issues found in the ${r.files.length} files reviewed.</p>`}${behindHtml}
+${walkthrough}${r.impact ? `<h2 class="section-h" id="impact">What it reaches</h2>${impactMap(r.impact)}` : ""}${spec}<h2 class="section-h">Issues</h2>${groups(own, "") || `<p class="empty">No issues found in the ${r.files.length} files reviewed.</p>`}${behindHtml}
 ${questions}${looseEnds}${notes.length ? `<div class="panel notes${notes.length > 1 ? " notes--two" : ""}">${notes.join("")}</div>` : ""}
 ${r.actions ? actionsPanel(r, issues) : ""}</div><aside class="rail" aria-label="About this pull request"><dl class="panel facts">${facts.map(([k, val]) => `<div><dt>${k}</dt><dd>${val}</dd></div>`).join("")}</dl>
 <section class="panel commits" aria-labelledby="commits-h"><h2 id="commits-h">Commits</h2><ol>${commits}</ol></section></aside></main>`,

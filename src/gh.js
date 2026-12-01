@@ -41,6 +41,7 @@ export function ghOctokit({ run = execFile } = {}) {
         deleteRef: ({ owner, repo, ref }) => api(["-X", "DELETE", `repos/${owner}/${repo}/git/refs/${path(ref)}`]),
       },
       issues: {
+        get: ({ owner, repo, issue_number }) => json([`repos/${owner}/${repo}/issues/${issue_number}`]),
         create: ({ owner, repo, ...body }) => post(`repos/${owner}/${repo}/issues`, body),
       },
       repos: {

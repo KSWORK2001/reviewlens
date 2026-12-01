@@ -2,7 +2,7 @@
 // searches the rest of the repository at the head commit for them, so the reviewer, which has no tools, still sees
 // the docs, copy and callers the change left behind.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 
 const IDENT = /[A-Za-z_][A-Za-z0-9_]{3,}/g;
@@ -138,16 +138,45 @@ function evict(cacheDir, keep) {
   }
 }
 
-// The mentions for one review: in the working tree for local changes, in a snapshot of the head for a pull request.
-// Best effort: a review that can't search still reviews the change itself.
-export function repoMentions(changes, cacheDir) {
+// The repository's own documented rules: contributing guides, agent instructions, coding standards, a glossary and
+// decision records. Symlinks aren't followed, so a link can't pull in a file from outside the repository.
+const STANDARDS = ["CONTRIBUTING.md", "CODING_STANDARDS.md", "STYLEGUIDE.md", "STYLE_GUIDE.md", "CLAUDE.md", "AGENTS.md", "GLOSSARY.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md", ".github/copilot-instructions.md"];
+const DECISIONS = ["docs/adr", "docs/decisions", "adr", "doc/adr"];
+const LIMITS = { standard: 8_000, decision: 800, decisions: 20, total: 24_000 };
+export function repoStandards(dir) {
+  const read = (path, max) => {
+    try {
+      const file = join(dir, path);
+      if (!lstatSync(file).isFile()) return null;
+      const text = readFileSync(file, "utf8").trim();
+      return text.length > max ? `${text.slice(0, max)}\n…(cut short)` : text;
+    } catch {
+      return null;
+    }
+  };
+  const decisions = DECISIONS.flatMap((d) => {
+    try {
+      return readdirSync(join(dir, d)).filter((n) => n.endsWith(".md")).sort().map((n) => `${d}/${n}`);
+    } catch {
+      return [];
+    }
+  }).slice(0, LIMITS.decisions);
+  const found = [...STANDARDS.map((f) => [f, read(f, LIMITS.standard)]), ...decisions.map((f) => [f, read(f, LIMITS.decision)])].filter(([, text]) => text);
+  let room = LIMITS.total;
+  return found.flatMap(([file, text]) => (text.length <= room ? ((room -= text.length), [{ file, text }]) : []));
+}
+
+// What the review needs from beyond the change: where the rest of the repository still mentions what it removed or
+// edited, and the repository's documented standards. From the working tree for local changes, from a snapshot of the
+// head for a pull request. Best effort: a review that can't get these still reviews the change itself.
+export function repoContext(changes, cacheDir) {
   const names = namesFromDiff(changes.files);
-  if (!names.length) return [];
   try {
+    const dir = changes.root ?? fetchSnapshot(cacheDir, changes);
     const exclude = new Set(changes.files.map((f) => f.filename));
-    return changes.root ? searchRepo(changes.root, names, { exclude }) : searchRepo(fetchSnapshot(cacheDir, changes), names, { exclude, index: false });
+    return { mentions: searchRepo(dir, names, { exclude, index: Boolean(changes.root) }), standards: repoStandards(dir) };
   } catch (err) {
-    console.error(`ReviewLens couldn't search the rest of the repository, so this review sees only the change: ${String(err.stderr || err.message).trim().slice(0, 200)}`);
-    return [];
+    console.error(`ReviewLens couldn't read the rest of the repository, so this review sees only the change: ${String(err.stderr || err.message).trim().slice(0, 200)}`);
+    return { mentions: [], standards: [] };
   }
 }

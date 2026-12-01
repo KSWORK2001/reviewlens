@@ -32,6 +32,10 @@ function fakeClaude({ hunted = [readDir], severity = "critical", review = main }
       asked.push("hunt");
       return { suspects: hunted };
     }
+    if (system.includes("describe how the change reaches")) {
+      asked.push("map");
+      return { nodes: [], edges: [] };
+    }
     if (system.includes("check one suspected bug")) {
       asked.push("verify");
       const real = messages[0].content.includes("read_dir errors");
@@ -52,7 +56,7 @@ test("risky files: changed code with the most file, lock and error-handling line
 test("suspects are hunted, checked one by one, and only confirmed ones become issues, with their evidence", async () => {
   const { client, asked } = fakeClaude();
   const r = await reviewChanges(change, { client, intensity: "moderate" });
-  assert.deepEqual(asked.sort(), ["hunt", "main", "verify", "verify"], "one hunt for the one risky file, then one check per suspect");
+  assert.deepEqual(asked.sort(), ["hunt", "main", "map", "verify", "verify"], "one hunt for the one risky file, one check per suspect, and the map");
   assert.deepEqual({ ...r.checks, log: r.checks.log.map((l) => l.verdict) }, { hunted: 1, suspects: 2, confirmed: 1, added: 1, failed: 0, log: ["rejected", "confirmed"] }, "the review's own suspects are checked first");
   assert.deepEqual(r.issues.map((f) => f.title), ["Unreadable folder is treated as empty"]);
   assert.equal(r.suspects, undefined, "suspects aren't kept in the saved review");
@@ -65,7 +69,7 @@ test("suspects are hunted, checked one by one, and only confirmed ones become is
 
   const chill = fakeClaude();
   await reviewChanges(change, { client: chill.client, intensity: "chill" });
-  assert.deepEqual(chill.asked.sort(), ["main", "verify"], "chill hunts nothing, but still checks the review's own suspects");
+  assert.deepEqual(chill.asked.sort(), ["main", "map", "verify"], "chill hunts nothing, but still checks the review's own suspects");
 });
 
 test("hunts that fill every check still leave room for the review's own suspects", async () => {
