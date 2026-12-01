@@ -58,7 +58,7 @@ What 2.0.0 does, and nothing else may be claimed:
 - Voice: plain, specific, unhyped; the README's own words.
 - Built by Karan Shrivastava; portfolio https://portfolio-five-self-60.vercel.app.
 - The reviewer's prompt adapts obra/superpowers' code-reviewer template and DietrichGebert/ponytail's review checks, both MIT; credit them.
-- The product's own dashboard has an incumbent look (graphite ground, amber accent, Host Grotesk and Atkinson Hyperlegible Mono, both SIL OFL, in `../src/fonts`). It is evidence, not a binding commitment for this site.
+- The product's own dashboard now wears this site's system: graphite ground, the verdict on a yellow inspection tag, the action forms on a yellow sheet, Host Grotesk and Atkinson Hyperlegible Mono (both SIL OFL, in `../src/fonts`). Screenshots of it should match the site.
 
 ## Evidence on Hand
 
