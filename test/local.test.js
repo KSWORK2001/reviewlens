@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +9,7 @@ import { ghOctokit } from "../src/gh.js";
 import { parsePullRequest } from "../src/local.js";
 import { reviewChanges } from "../src/review.js";
 import { dashboardFiles, indexEntry, renderIndex, reviewMarkdown } from "../src/render.js";
+import { gitIn, temp } from "./helpers.js";
 
 test("parsePullRequest reads owner/repo#N, PR URLs and #N, and leaves branch names alone", () => {
   const here = () => "me/app";
@@ -74,9 +74,8 @@ const claude = {
 };
 
 test("local review: branch commits, uncommitted and untracked changes, rendered as files to open from disk", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "reviewlens-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...args) => execFileSync("git", ["-c", "user.name=Dev", "-c", "user.email=dev@example.com", ...args], { cwd: dir, encoding: "utf8" });
+  const dir = temp(t);
+  const git = gitIn(dir);
   git("init", "-q", "-b", "main");
   writeFileSync(join(dir, "a.js"), "one();\ntwo();\n");
   writeFileSync(join(dir, "gone.js"), "bye();\n");
@@ -133,9 +132,8 @@ test("local review: branch commits, uncommitted and untracked changes, rendered 
 });
 
 test("local review: only uncommitted changes when there's no remote", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "reviewlens-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...args) => execFileSync("git", ["-c", "user.name=Dev", "-c", "user.email=dev@example.com", ...args], { cwd: dir });
+  const dir = temp(t);
+  const git = gitIn(dir);
   git("init", "-q");
   writeFileSync(join(dir, "a.js"), "one();\n");
   git("add", ".");

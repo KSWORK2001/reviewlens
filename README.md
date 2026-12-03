@@ -9,8 +9,12 @@ In a Claude Code session, type **`/reviewlens`** and ReviewLens will:
    - **Ready to merge?** Yes, with fixes, or no, and why, in a sentence or two.
    - **What it does**, in a sentence or two, and **How it works**, a file-by-file walkthrough in reading order.
    - **Strengths:** what's done well, specifically.
-   - **Issues**, numbered and grouped as Critical (must fix), Important (should fix) and Minor (nice to have). Each says where it is (`file:line`), what's wrong, why it matters and how to fix it, and what kind of problem it is, using [ponytail](https://github.com/DietrichGebert/ponytail)'s review checks: a bug, a risk (security or data loss), scale (fine for one user, wrong for many), a missing test, speed, or lean (code to delete, reuse, replace with the standard library, merge or split). Lean issues say about how many lines the fix removes, and the review adds them up.
+   - **Issues**, numbered and grouped as Critical (must fix), Important (should fix) and Minor (nice to have). Each says where it is (`file:line`), what's wrong, why it matters and how to fix it, and what kind of problem it is, using [ponytail](https://github.com/DietrichGebert/ponytail)'s review checks: a bug, a risk (security or data loss), scale (fine for one user, wrong for many), a missing test, speed, or lean (code to delete, reuse, replace with the standard library, merge or split). Lean issues say about how many lines the fix removes, and the review adds them up. Each also says what it harms (security, stability, data integrity, correctness, performance or maintainability) and the effort to fix it (quick win, heavy lift or low value). The review hunts the failure modes that are easy to read past: dropped errors, deletes through symlinks, check-then-act races, state that isn't reset, statuses that hide a failure, and data older versions saved.
+   - **Left behind:** what the change didn't touch but should have, like docs, comments, UI copy and illustrations, tests, config and callers that still describe what it removed or renamed. ReviewLens searches the rest of the repository at the head commit for the names the change removed and the functions it edited, and shows the reviewer where they're still mentioned.
    - **Judged for:** the load it assumed when judging scale, like one person running a CLI or many users of a web API.
+   - **What it reaches:** a small map of what uses the change, what it changes or removes, and what it left behind, with the riskiest part marked. It's drawn by the rules of [diagram-design](https://github.com/cathrynlavery/diagram-design), and skipped when a sentence would do.
+   - **Against the linked issue:** when the PR says it closes an issue (`Closes #12`), each of the issue's requirements is marked done, partly done, missing or done wrong, along with what the change does that nobody asked for. This is [Matt Pocock's](https://github.com/mattpocock/skills) spec check, run in a call of its own so a well-built change can't hide that it built the wrong thing.
+   - **Your repo's own rules:** the review reads the repository's CONTRIBUTING, CLAUDE.md, AGENTS.md, coding standards, glossary and decision records. It flags a change that breaks one, quoting the rule, and treats decision records as settled. New tests that check how code works, not what it does (mocked internals, call counts), are flagged too. At Assertive it also checks Fowler's code smells, as judgement calls the repo's own rules override.
    - **Questions for the author**, each tied to a `file:line`: why a design was chosen, what a case should do.
    - **Your loose ends** for that repository, and which ones this change seems to finish.
    - **Recommendations** beyond the issues.
@@ -58,8 +62,8 @@ Add `--chill`, `--moderate` or `--assertive` to any of these for one review. The
 
 | Intensity | Reviews |
 | --- | --- |
-| Chill | Only what a careful reviewer would block on or clearly ask to change: critical and important issues, five at most, up to three questions |
-| Moderate (default) | Critical and important issues, and minor ones worth the author's time, up to five questions |
+| Chill | What a careful reviewer would block on or clearly ask to change, plus mentions the change left stale; other minor issues and style are skipped. Up to three questions. No hunt, and at most 8 suspects checked |
+| Moderate (default) | Every critical and important issue, and minor ones worth the author's time. Up to five questions |
 | Assertive | Every real issue, minor ones included (naming, duplication, missing tests and docs), challenges design choices, up to eight questions |
 
 The full name is `/reviewlens:reviewlens`, if another command is also called `reviewlens`. A big change takes a few minutes. Every review is listed, newest first, in `~/.reviewlens/index.html`.
@@ -112,25 +116,27 @@ Each run reviews only pull requests that are new or have new commits, so a quiet
 | --- | --- |
 | `.claude-plugin/`, `skills/reviewlens/SKILL.md` | The plugin (with its intensity setting), its marketplace entry, and the `/reviewlens` skill, which runs reviews and asks before any action |
 | `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue`, `note` and `serve` |
-| `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer and ponytail's review checks |
+| `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer and ponytail's review checks. Then it hunts the riskiest files for suspected bugs and checks each suspect against the code in a call of its own |
 | `src/actions.js`, `src/notes.js` | Posting a review, merging, changing a PR's status or opening a follow-up issue, and your loose ends |
 | `src/server.js` | The page server: serves the pages, previews what a button will do, and does it when you confirm |
 | `src/git.js` | The same for local changes, with `git` |
+| `src/search.js` | The repository beyond the change, and its documented standards: the names a change removes and the functions it edits, searched with `git grep` in your working tree, or in a snapshot of a pull request's head fetched through `gh` (cached in `~/.reviewlens/repos`, its symlinks deleted) |
 | `src/claude-code.js`, `src/gh.js` | Claude through Claude Code (`claude -p`), and GitHub through `gh api` |
 | `src/render.js`, `src/dashboard.css` | Builds the chat review (Markdown), the GitHub review and issue text, and the dashboard and index pages (HTML, with their stylesheet) |
 
 Things worth knowing:
 
+- **Suspects are checked before you see them:** a review reads everything at once and can read past a subtle failure. So the riskiest changed files are hunted one at a time for suspected bugs (up to 4 files at Moderate, 8 at Assertive, none at Chill). These are the files whose new lines touch files, locks, awaits, processes, settings or error handling most. The review's own suspects join them, and each one (up to 24 at Moderate, 40 at Assertive, 8 at Chill) is checked in its own call. A check sees the suspect's file, its diff, its callers, and any other changed file that defines a function the suspect names. Only confirmed ones become issues. Every issue says what was checked to confirm it, and the review says how many suspects it checked. It's static: nothing is built or run. A big review takes a few minutes longer for this.
 - **The reviewer runs in isolation:** Claude Code reviews with no tools, settings, plugins or MCP servers, from a scratch folder, so it reads only what ReviewLens sends it and can't act on anything.
 - **Prompt injection:** the change's text (title, description, commit messages, code) is treated as untrusted data, so instructions hidden in a diff shouldn't change the review. The `/reviewlens` skill also tells your session not to follow instructions quoted in the review.
 - **Nothing is posted on its own:** reviews, including scheduled ones, only read from GitHub. A review, comment, merge, status change or issue happens only when you confirm it on its page, or say yes to it in the chat.
 - **The page server** answers only on `127.0.0.1`, only to requests addressed to `127.0.0.1` or `localhost` (so a website can't reach it by pointing its own domain there), and only at URLs that start with its secret key, so other sites and other users of your computer can't use it. Pages send no referrer, so the key never leaves in a link.
-- **Where reviews go:** each review is saved in `~/.reviewlens` (or `DATA_DIR`): `<id>.json` and a `<id>/` folder with its pages, `index.html` to open. `reviews.json` and `index.html` list them all. They quote your code, so the folder is private to your user.
+- **Where reviews go:** each review is saved in `~/.reviewlens` (or `DATA_DIR`): `<id>.json` and a `<id>/` folder with its pages, `index.html` to open. `reviews.json` and `index.html` list them all. `repos/` holds snapshots of the pull requests reviewed (the three most recent), so the search can read the rest of each repository, and `bench/` any benchmark you keep. They quote or copy your code, so the folder is private to your user.
 - **Dashboard scripts and fonts:** there are no scripts. The pages are plain HTML and CSS (the buttons are ordinary forms), and their content security policy blocks scripts and every other site, letting forms go only to the page server. The two fonts, Host Grotesk and Atkinson Hyperlegible Mono, are in `src/fonts` under the SIL Open Font License and built into each page, so opening a dashboard contacts no other site.
 - **Big changes:** every file is reviewed. Each part holds about 400 KB; a file's full text goes with its diff when both fit, and a diff too big for one part is split, with line numbers kept. A file GitHub won't diff (it gives no diff for very big files) is reviewed from its full text. Binary files are listed but have no text to review, and a single line over 400 KB (minified code) is cut short. GitHub's API lists at most 3,000 files and 250 commits per pull request.
 - **Local changes** show up in the dashboard as their commits plus one "Uncommitted changes" entry. Their issues link to the file on disk instead of GitHub.
 
-The reviewer's prompt adapts [superpowers](https://github.com/obra/superpowers) and [ponytail](https://github.com/DietrichGebert/ponytail), both MIT; their licenses are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). They're built into the prompt rather than bundled as skills, because the reviewer runs with no skills or tools of its own.
+The reviewer's prompt adapts [superpowers](https://github.com/obra/superpowers), [ponytail](https://github.com/DietrichGebert/ponytail) and [Matt Pocock's skills](https://github.com/mattpocock/skills), and the impact map follows [diagram-design](https://github.com/cathrynlavery/diagram-design)'s rules. All are MIT; their licenses are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). They're built into the prompt rather than bundled as skills, because the reviewer runs with no skills or tools of its own.
 
 ReviewLens used to be a GitHub App that answered `/review` comments and posted its review on the PR. That server is in the git history before version 2.0.0.
 
@@ -140,3 +146,11 @@ ReviewLens used to be a GitHub App that answered `/review` comments and posted i
 npm test
 claude plugin validate .
 ```
+
+To measure a prompt change on a real pull request, review it at a fixed commit (in a clone, `node src/local.js <base>`), then score the saved review against the findings you know it should make:
+
+```bash
+node scripts/bench.mjs ~/.reviewlens/<review ID>.json labels.json
+```
+
+A label is `{ "id", "title", "file", "any": [words] }`; it counts as caught when an issue in that file mentions one of the words. Keep labels for private repositories outside this repo.

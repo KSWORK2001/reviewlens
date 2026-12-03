@@ -39,8 +39,10 @@ export function parseDiff(text) {
       const rows = patch ? patch.split("\n") : [];
       // Git ends ---/+++ lines with a tab when the path has a space.
       const status = /^new file/m.test(head) ? "added" : /^deleted file/m.test(head) ? "removed" : /^rename to /m.test(head) ? "renamed" : "modified";
+      const from = new RegExp(`^rename from (${Q}|.+)$`, "m").exec(head)?.[1];
       return {
         filename: fileName(head),
+        ...(from && { previous_filename: unquote(from) }),
         status,
         additions: rows.filter((l) => l.startsWith("+")).length,
         deletions: rows.filter((l) => l.startsWith("-")).length,

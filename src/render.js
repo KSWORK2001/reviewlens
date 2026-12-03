@@ -10,7 +10,18 @@ const URGENCY = { critical: "must fix", important: "should fix", minor: "nice to
 // What kind of problem an issue is (ponytail's review order), and for lean ones about how many lines its fix removes.
 const KIND = { bug: "Bug", risk: "Risk", scale: "Scale", test: "Missing test", speed: "Speed", lean: "Lean", other: "" };
 const saves = (f) => (f.kind === "lean" && f.lines_saved > 0 ? f.lines_saved : 0);
-const kindLabel = (f) => [KIND[f.kind], saves(f) && `−${plural(saves(f), "line")}`].filter(Boolean).join(", ");
+const CATEGORY = { security: "Security", stability: "Stability", data: "Data integrity", correctness: "Correctness", performance: "Performance", maintainability: "Maintainability" };
+const EFFORT = { quick_win: "Quick win", heavy_lift: "Heavy lift", low_value: "Low value" };
+// ponytail's kind, then what it harms and the effort to fix: "Bug · Correctness · Quick win". Older reviews have only the kind.
+const kindParts = (f) => [[KIND[f.kind], saves(f) && `−${plural(saves(f), "line")}`].filter(Boolean).join(", "), CATEGORY[f.category], EFFORT[f.effort]].filter(Boolean);
+const kindLabel = (f) => kindParts(f).join(" · ");
+// On the page each part is its own tag, so no line of meta is joined by dots.
+const kindChips = (f) => kindParts(f).map((k) => `<span class="chip">${esc(k)}</span>`).join("");
+// What the closer checks did, and what the review didn't do: it reads code, it never builds or runs it.
+const checksLine = (c) =>
+  `${c.suspects ? `${plural(c.suspects, "suspect")} checked against the code, ${c.confirmed} confirmed${c.added != null && c.added < c.confirmed ? `, ${c.added} of them new` : ""}` : "no suspects to check"}${c.failed ? ` (${plural(c.failed, "check")} failed)` : ""}. Static: nothing was built or run.`;
+// Something the change didn't touch but should have: stale docs, copy, callers, old data.
+const leftBehind = (f) => f.scope === "left_behind";
 const linesSaved = (r) => r.issues.reduce((n, f) => n + saves(f), 0);
 const INTENSITY = { chill: "Chill", moderate: "Moderate", assertive: "Assertive" };
 const DOT = { critical: "🔴", important: "🟠", minor: "🟡" };
@@ -52,8 +63,10 @@ const fence = (lang, text) => {
 };
 const agentTask = (f) =>
   `In ${f.file}${f.line == null ? "" : ` around line${ranged(f) ? "s" : ""} ${lines(f)}`}: ${f.title}. ${f.problem} Fix: ${f.fix}`;
-// Most severe first, numbered once, so "issue 3" means the same thing in the chat and on every dashboard page.
-const numbered = (r) => SEVERITIES.flatMap((s) => r.issues.filter((f) => f.severity === s)).map((f, i) => ({ ...f, n: i + 1 }));
+// The change's own issues, then what it left behind, most severe first in each, numbered once, so "issue 3" means
+// the same thing in the chat and on every dashboard page.
+const numbered = (r) =>
+  [false, true].flatMap((behind) => SEVERITIES.flatMap((s) => r.issues.filter((f) => f.severity === s && leftBehind(f) === behind))).map((f, i) => ({ ...f, n: i + 1 }));
 
 // Turns a GitHub unified-diff patch into rows with old/new line numbers.
 export function parsePatch(patch) {
@@ -138,6 +151,98 @@ export function followUpIssue(r, { picks = [], note = "" } = {}) {
   };
 }
 
+// ---------- The spec check and the impact map ----------
+
+const SPEC_STATUS = { done: "Done", partial: "Partly done", missing: "Missing", wrong: "Done wrong", unrequested: "Not asked for" };
+const SPEC_ICON = { done: "✅", partial: "🟡", missing: "❌", wrong: "⚠️", unrequested: "➕" };
+const issueRefs = (r) => r.linked.map((i) => `#${i.number}`).join(", ");
+// When the diff was too big to show the spec check in full: "partly done" may only mean not seen.
+const notSeen = (r) =>
+  `This check saw ${r.files.length - r.specOmitted.length} of ${r.files.length} files' diffs; ${plural(r.specOmitted.length, "file")} didn't fit (${r.specOmitted.slice(0, 5).join(", ")}${r.specOmitted.length > 5 ? ", …" : ""}), so "Partly done" may only mean not seen.`;
+
+const ROLE = { changed: "Changed", added: "Added", removed: "Removed", caller: "Uses it", left_behind: "Left behind" };
+// Three lanes, left to right: what uses the change, the change itself, and what it left behind.
+const LANES = [
+  { title: "Uses it", roles: ["caller"] },
+  { title: "This change", roles: ["changed", "added", "removed"] },
+  { title: "Left behind", roles: ["left_behind"] },
+];
+const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+// The impact map as static SVG, by the rules of cathrynlavery/diagram-design. Every line carries information, so
+// only links between lanes are drawn; links inside a lane, and every label, are in the list below the map. Each
+// state is said in words and outline (removed is dashed, left behind dotted), color only adds to it, and at most
+// two nodes are in focus. Lanes are ordered to keep lines from crossing. No map when the change reaches nothing
+// outside itself: the list says as much.
+export function impactMap(m) {
+  const laneOf = (n) => LANES.findIndex((l) => l.roles.includes(n.role));
+  const lanes = LANES.map((l, i) => ({ ...l, nodes: m.nodes.filter((n) => laneOf(n) === i) })).filter((l) => l.nodes.length);
+  const lane = new Map(lanes.flatMap((l, i) => l.nodes.map((n) => [n.id, i])));
+  const across = m.edges.filter((e) => lane.get(e.from) !== lane.get(e.to));
+  if (lanes.length < 2 || !across.length) return "";
+  const focus = new Set(m.nodes.filter((n) => n.focus).slice(0, 2).map((n) => n.id));
+
+  // The fullest lane keeps its order, focus first; each other lane follows the average place of what it links to.
+  const anchor = lanes.reduce((a, l, i) => (l.nodes.length > lanes[a].nodes.length ? i : a), 0);
+  lanes[anchor].nodes.sort((a, b) => focus.has(b.id) - focus.has(a.id));
+  const place = new Map(lanes[anchor].nodes.map((n, i) => [n.id, i]));
+  for (const [i, l] of lanes.entries()) {
+    if (i === anchor) continue;
+    const linked = (n) => across.flatMap((e) => (e.from === n.id ? [e.to] : e.to === n.id ? [e.from] : [])).filter((id) => place.has(id));
+    const mean = (n) => (linked(n).length ? linked(n).reduce((t, id) => t + place.get(id), 0) / linked(n).length : Infinity);
+    l.nodes.sort((a, b) => mean(a) - mean(b));
+  }
+
+  const W = 236, H = 62, ROW = 76, GAP = 92, PAD = 16, HEAD = 34;
+  const tallest = Math.max(...lanes.map((l) => l.nodes.length));
+  const width = lanes.length * W + (lanes.length - 1) * GAP + PAD * 2;
+  const height = HEAD + tallest * ROW - (ROW - H) + PAD * 2;
+  const at = new Map();
+  const lanesSvg = lanes
+    .map((l, i) => {
+      const x = PAD + i * (W + GAP);
+      const top = PAD + HEAD + ((tallest - l.nodes.length) * ROW) / 2;
+      l.nodes.forEach((n, row) => at.set(n.id, { x, y: top + row * ROW }));
+      return `<rect class="map__lane" x="${x - 10}" y="${PAD - 6}" width="${W + 20}" height="${height - PAD * 2 + 12}" rx="12"/><text class="map__head" x="${x}" y="${PAD + 14}">${l.title}</text>`;
+    })
+    .join("");
+  const label = across.length <= 5; // past five, labels crowd the lines; the list has them all
+  const edgesSvg = across
+    .map((e) => {
+      const [a, b] = [at.get(e.from), at.get(e.to)];
+      const forward = a.x < b.x;
+      const [x1, x2] = forward ? [a.x + W, b.x - 3] : [a.x, b.x + W + 3];
+      const [y1, y2] = [a.y + H / 2, b.y + H / 2];
+      const mx = (x1 + x2) / 2;
+      const hot = focus.has(e.from) || focus.has(e.to);
+      return `<path class="map__edge${hot ? " is-hot" : ""}" d="M${x1} ${y1} C${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" marker-end="url(#map-arrow${hot ? "-hot" : ""})"/>${
+        label && e.label ? `<text class="map__elabel" x="${mx}" y="${(y1 + y2) / 2 - 6}" text-anchor="middle">${esc(cut(e.label, 16))}</text>` : ""
+      }`;
+    })
+    .join("");
+  const nodesSvg = m.nodes
+    .map((n) => {
+      const { x, y } = at.get(n.id);
+      const tag = ["added", "removed", "changed"].includes(n.role) ? n.role : "";
+      return `<g class="map__node map__node--${n.role}${focus.has(n.id) ? " is-focus" : ""}" transform="translate(${x} ${y})"><rect width="${W}" height="${H}" rx="8"/>${
+        focus.has(n.id) ? `<rect class="map__stripe" width="4" height="${H}" rx="2"/>` : ""
+      }<text class="map__label" x="14" y="26">${esc(cut(n.label, tag ? 17 : 23))}</text>${tag ? `<text class="map__tag" x="${W - 12}" y="26" text-anchor="end">${tag}</text>` : ""}<text class="map__note" x="14" y="47">${esc(cut(n.note, 31))}</text></g>`;
+    })
+    .join("");
+  const name = new Map(m.nodes.map((n) => [n.id, n.label]));
+  const list = `<ul>${m.nodes.map((n) => `<li><b>${esc(n.label)}</b> (${ROLE[n.role]}${focus.has(n.id) ? ", the risk is here" : ""}): ${esc(n.note)}</li>`).join("")}${m.edges
+    .map((e) => `<li>${esc(name.get(e.from))} → ${esc(name.get(e.to))}${e.label ? `: ${esc(e.label)}` : ""}</li>`)
+    .join("")}</ul>`;
+  const keys = [
+    focus.size && `<li class="map__key map__key--focus">Where the risk is</li>`,
+    m.nodes.some((n) => n.role === "removed") && `<li class="map__key map__key--removed">Removed</li>`,
+    m.nodes.some((n) => n.role === "left_behind") && `<li class="map__key map__key--left_behind">Still describes what was removed</li>`,
+  ].filter(Boolean);
+  const arrow = (id) => `<marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8 z"/></marker>`;
+  return `<figure class="panel map"><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="map-title map-desc"><title id="map-title">What the change reaches</title><desc id="map-desc">${m.nodes.length} parts of the repository in ${lanes.length} lanes, and the links between lanes; the list below says the same, with every link.</desc><defs>${arrow("map-arrow")}${arrow("map-arrow-hot")}</defs>${lanesSvg}${edgesSvg}${nodesSvg}</svg>
+<figcaption>${keys.length ? `<ul class="map__legend">${keys.join("")}</ul>` : ""}<details><summary>As a list, with every link</summary>${list}</details></figcaption></figure>`;
+}
+
 // The review as Markdown, for the Claude Code chat. The dashboard has the same review plus every diff.
 export function reviewMarkdown(r, dashboardUrl) {
   const issues = numbered(r);
@@ -145,19 +250,24 @@ export function reviewMarkdown(r, dashboardUrl) {
   const out = [`## ReviewLens: ${READY_ICON[v]} ${READY[v]}`, "", prose(r.verdict.reasoning), "", `**What it does:** ${prose(r.summary)}`];
   if (r.assumed_load) out.push("", `**Judged for:** ${prose(r.assumed_load)}`);
   if (r.walkthrough.length) out.push("", "### How it works", "", ...r.walkthrough.map((w) => `- \`${w.file}\`: ${prose(w.what)}`));
-  if (r.strengths.length) out.push("", "### Strengths", "", ...r.strengths.map((s) => `- ${prose(s)}`));
-  out.push("", `### Issues (${issues.length})`);
-  if (!issues.length) out.push("", "None found.");
-  for (const s of SEVERITIES) {
-    const group = issues.filter((f) => f.severity === s);
-    if (!group.length) continue;
-    out.push("", `**${severityMd(s)}**`, "");
-    out.push(
-      group
-        .map((f) => `${f.n}. **${prose(f.title)}** · [\`${loc(f)}\`](${fileUrl(r, f)})${kindLabel(f) ? ` · ${kindLabel(f)}` : ""}\n   ${prose(f.problem)}\n   **Why it matters:** ${prose(f.impact)}\n   **Fix:** ${prose(f.fix)}`)
-        .join("\n\n")
-    );
+  if (r.spec?.length) {
+    out.push("", `### Against ${issueRefs(r)}`, "", ...r.spec.map((s) => `- ${SPEC_ICON[s.status]} **${SPEC_STATUS[s.status]}:** ${prose(s.requirement)}${s.note ? ` · ${prose(s.note)}` : ""}`));
+    if (r.specOmitted?.length) out.push("", `_${notSeen(r)}_`);
   }
+  if (r.strengths.length) out.push("", "### Strengths", "", ...r.strengths.map((s) => `- ${prose(s)}`));
+  const bySeverity = (list) =>
+    SEVERITIES.flatMap((s) => {
+      const group = list.filter((f) => f.severity === s);
+      const item = (f) =>
+        `${f.n}. **${prose(f.title)}** · [\`${loc(f)}\`](${fileUrl(r, f)})${kindLabel(f) ? ` · ${kindLabel(f)}` : ""}\n   ${prose(f.problem)}\n   **Why it matters:** ${prose(f.impact)}\n   **Fix:** ${prose(f.fix)}${f.evidence ? `\n   **Checked:** ${prose(f.evidence)}` : ""}`;
+      return group.length ? ["", `**${severityMd(s)}**`, "", group.map(item).join("\n\n")] : [];
+    });
+  const own = issues.filter((f) => !leftBehind(f));
+  const behind = issues.filter(leftBehind);
+  out.push("", `### Issues (${own.length})`);
+  if (!own.length) out.push("", "None found.");
+  out.push(...bySeverity(own));
+  if (behind.length) out.push("", `### Left behind (${behind.length})`, "", "What the change didn't touch but should have: stale docs, copy and callers, and data from older versions.", ...bySeverity(behind));
   if (linesSaved(r)) out.push("", `**Lean:** about −${plural(linesSaved(r), "line")} possible.`);
   if (r.questions.length) {
     out.push("", "### Questions for the author", "", ...r.questions.map((q, i) => `${i + 1}. ${prose(q.question)} · [\`${loc(q)}\`](${fileUrl(r, q)})`));
@@ -168,6 +278,7 @@ export function reviewMarkdown(r, dashboardUrl) {
   if (r.recommendations.length) out.push("", "### Recommendations", "", ...r.recommendations.map((s) => `- ${prose(s)}`));
   const parts = r.parts > 1 ? ` in ${r.parts} parts` : "";
   out.push("", "---", "", [`📊 [Dashboard](${dashboardUrl}): every commit's changes, with these notes on the lines`, `Reviewed all ${plural(r.files.length, "file")}${parts}`, `${INTENSITY[r.intensity]} intensity`, r.model].join(" · "));
+  if (r.checks) out.push("", checksLine(r.checks));
   if (issues.length) {
     const prompt = fence("", [AGENT_PREAMBLE, "", ...issues.map((f) => `- ${agentTask(f)}`)].join("\n"));
     out.push("", `### Prompt to fix these with an AI agent\n\n${prompt}`);
@@ -177,7 +288,8 @@ export function reviewMarkdown(r, dashboardUrl) {
 
 // ---------- dashboard ----------
 
-// The stylesheet (Hallmark, Console theme) and its fonts ship with ReviewLens: the pages' CSP allows no other origin.
+// The stylesheet (the ReviewLens website's system, by Hallmark) and its fonts ship with ReviewLens: the pages' CSP
+// allows no other origin.
 const CSS = readFileSync(new URL("./dashboard.css", import.meta.url), "utf8");
 const font = (name) => readFileSync(new URL(`./fonts/${name}`, import.meta.url));
 export const ASSETS = {
@@ -205,6 +317,7 @@ const messageHtml = (msg) =>
         : `<p>${esc(block.replace(/\n(?![-*\s])/g, " "))}</p>`
     )
     .join("");
+const EYE = `<span class="mark__eye" aria-hidden="true"></span>`;
 const byline = (r) =>
   `<p class="byline"><span class="person">${esc(r.author)}</span> wants to merge <code>${esc(r.head)}</code> into <code>${esc(r.base)}</code> in ${r.url ? `<a href="${esc(r.url)}">${esc(repoRef(r))}</a>` : esc(repoRef(r))}.</p>`;
 
@@ -212,15 +325,15 @@ function page(r, base, { title, description, current, body }) {
   const tab = (href, label, key) => `<a href="${href}"${current === key ? ' aria-current="page"' : ""}>${label}</a>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(description)}"><style>${CSS}</style></head>
 <body><a class="skip" href="#main">Skip to the content</a>
-<header class="bar"><div class="container bar__in"><a class="mark" href="${base}" aria-label="ReviewLens, back to the review">ReviewLens</a>
+<header class="bar"><div class="container bar__in"><a class="mark" href="${base}" aria-label="ReviewLens, back to the review">${EYE}ReviewLens</a>
 <nav class="tabs" aria-label="This review">${tab(base, "Review", "review")}${tab(`${base}/c/all`, "All changes", "all")}</nav>
-${r.actions ? `<a class="btn" href="${base}#act">Approve, merge or comment</a>` : ""}${r.url ? `<a class="btn${r.actions ? " btn--next" : ""}" href="${esc(r.url)}">Open on GitHub</a>` : ""}</div></header>
+<div class="bar__acts">${r.url ? `<a class="bar__link" href="${esc(r.url)}">Open on GitHub</a>` : ""}${r.actions ? `<a class="btn" href="${base}#act">Approve, merge or comment</a>` : ""}</div></div></header>
 ${body}</body></html>`;
 }
 
 // One issue as a record: its number, a head (title, location or severity), then what's wrong, why it matters and the fix.
 const record = (f, head) => `<div class="issue__n mono">${f.n}</div><div class="issue__body"><div class="issue__head">${head}</div>
-<dl class="rec"><dt>What’s wrong</dt><dd>${text(f.problem)}</dd><dt>Why it matters</dt><dd>${text(f.impact)}</dd><dt>Fix</dt><dd class="rec__fix">${text(f.fix)}</dd></dl>
+<dl class="rec"><dt>What’s wrong</dt><dd>${text(f.problem)}</dd><dt>Why it matters</dt><dd>${text(f.impact)}</dd><dt>Fix</dt><dd class="rec__fix">${text(f.fix)}</dd>${f.evidence ? `<dt>Checked</dt><dd>${text(f.evidence)}</dd>` : ""}</dl>
 ${f.replacement ? `<details class="suggest"><summary>Suggested change</summary><pre><code>${esc(f.replacement)}</code></pre></details>` : ""}</div>`;
 
 export function renderOverview(r, base) {
@@ -234,6 +347,12 @@ export function renderOverview(r, base) {
     const i = r.files.findIndex((x) => x.filename === f.file);
     return `<a class="issue__loc mono" href="${esc(i >= 0 ? `${base}/c/all#file-${i}` : fileUrl(r, f))}">${breakable(f.file)}${f.line == null ? "" : `<span class="nowrap">:${f.line}</span>`}</a>`;
   };
+  const spec = r.spec?.length
+    ? `<h2 class="section-h" id="spec">Against ${r.linked.map((i) => `<a href="${esc(i.url)}">#${i.number}</a>`).join(", ")}</h2><ol class="panel ledger">${r.spec
+        .map((s, i) => `<li class="issue spec-${s.status}"><div class="issue__n mono">${i + 1}</div><div class="issue__body"><div class="issue__head"><h3 class="issue__title">${text(s.requirement)}</h3><span class="chip">${SPEC_STATUS[s.status]}</span></div>${s.note ? `<p>${text(s.note)}</p>` : ""}</div></li>`)
+        .join("")}</ol>${r.specOmitted?.length ? `<p class="byline">${esc(notSeen(r))}</p>` : ""}`
+    : "";
+  const map = r.impact ? impactMap(r.impact) : "";
   const walkthrough = r.walkthrough.length
     ? `<h2 class="section-h">How it works</h2><ol class="panel ledger">${r.walkthrough.map((w, i) => `<li class="issue"><div class="issue__n mono">${i + 1}</div><div class="issue__body"><div class="issue__head">${fileAt(w)}</div><p>${text(w.what)}</p></div></li>`).join("")}</ol>`
     : "";
@@ -248,15 +367,23 @@ export function renderOverview(r, base) {
         .join("")}</ol>`
     : "";
   const bySeverity = (s) => issues.filter((f) => f.severity === s);
-  const groups = SEVERITIES.filter((s) => bySeverity(s).length)
-    .map(
-      (s) => `<section class="group" id="${s}" aria-labelledby="${s}-h"><h3 class="group__h" id="${s}-h">${GROUP[s]}</h3>
-<ol class="panel ledger">${bySeverity(s).map((f) => `<li class="issue" id="issue-${f.n}">${record(f, `<h4 class="issue__title">${text(f.title)}</h4>${kindLabel(f) ? `<span class="chip">${esc(kindLabel(f))}</span>` : ""}${where(f)}`)}</li>`).join("")}</ol></section>`
-    )
-    .join("");
+  // One ledger per severity; left-behind ones get their own section and ids, after the change's own.
+  const groups = (list, prefix) =>
+    SEVERITIES.filter((s) => list.some((f) => f.severity === s))
+      .map(
+        (s) => `<section class="group" id="${prefix}${s}" aria-labelledby="${prefix}${s}-h"><h3 class="group__h" id="${prefix}${s}-h">${GROUP[s]}</h3>
+<ol class="panel ledger">${list.filter((f) => f.severity === s).map((f) => `<li class="issue" id="issue-${f.n}">${record(f, `<h4 class="issue__title">${text(f.title)}</h4>${kindChips(f)}${where(f)}`)}</li>`).join("")}</ol></section>`
+      )
+      .join("");
+  const own = issues.filter((f) => !leftBehind(f));
+  const behind = issues.filter(leftBehind);
+  const behindHtml = behind.length
+    ? `<h2 class="section-h" id="left-behind">Left behind</h2><p class="byline">What the change didn’t touch but should have: stale docs, copy and callers, and data from older versions.</p>${groups(behind, "lb-")}`
+    : "";
   const counts = SEVERITIES.map((s) => {
     const n = bySeverity(s).length;
-    return `<div><dt>${GROUP[s]}</dt><dd class="mono">${n ? `<a href="#${s}">${n}</a>` : n}</dd></div>`;
+    const to = own.some((f) => f.severity === s) ? s : `lb-${s}`;
+    return `<div><dt>${GROUP[s]}</dt><dd class="mono">${n ? `<a href="#${to}">${n}</a>` : n}</dd></div>`;
   }).join("");
   const list = (items) => `<ul>${items.map((s) => `<li>${text(s)}</li>`).join("")}</ul>`;
   const notes = [
@@ -265,8 +392,12 @@ export function renderOverview(r, base) {
   ].filter(Boolean);
   const facts = [
     ["Head commit", `<span class="mono inst">${short(r.headSha)}</span>`],
+    ...(r.linked?.length ? [["Linked issue", r.linked.map((i) => `<a href="${esc(i.url)}">#${i.number}</a> ${esc(cut(i.title, 40))}`).join("<br>")]] : []),
+    ...(r.standards?.length ? [["Repo standards", `<span class="mono">${esc(r.standards.map((s) => s.file.split("/").pop()).slice(0, 4).join(", "))}${r.standards.length > 4 ? ` +${r.standards.length - 4}` : ""}</span>`]] : []),
     ["Files reviewed", `<span class="mono">all ${r.files.length}${r.parts > 1 ? `, in ${r.parts} parts` : ""}</span>`],
+    ...(r.checks ? [["Checked", esc(checksLine(r.checks))]] : []),
     ...(linesSaved(r) ? [["Lean", `<span class="mono">about −${plural(linesSaved(r), "line")} possible</span>`]] : []),
+    ...(r.mentions?.length ? [["Beyond the diff", `<span class="mono">${plural(r.mentions.length, "name")} still used elsewhere, checked</span>`]] : []),
     ...(r.assumed_load ? [["Judged for", text(r.assumed_load)]] : []),
     ["Intensity", INTENSITY[r.intensity]],
     ["Lines changed", stats(r.additions, r.deletions)],
@@ -280,14 +411,21 @@ export function renderOverview(r, base) {
     )
     .join("");
   const v = r.verdict.ready;
+  // The verdict is punched among the three, the way the website's tag marks it; the heading says it in words.
+  const punches = Object.keys(READY).map((k) => `<li${k === v ? ' class="is-punched"' : ""}>${READY[k]}</li>`).join("");
+  const stub = r.actions
+    ? `<div class="tag__stub"><h3>Your sign-off</h3><p class="tag__line" aria-hidden="true"></p><a href="#act">Approve, merge or comment</a><p class="tag__fine">Nothing reaches GitHub until you confirm there.</p></div>`
+    : "";
+  const tag = `<section class="tag${stub ? " tag--stub" : ""}" aria-labelledby="verdict-h"><div class="tag__eyelet" aria-hidden="true"></div><div class="tag__print">
+<h2 class="visually-hidden" id="verdict-h">Verdict: ${READY[v]}</h2><ul class="punches is-${v}" aria-hidden="true">${punches}</ul><p class="tag__why">${text(r.verdict.reasoning)}</p><dl class="counts">${counts}</dl></div>${stub}</section>`;
   return page(r, base, {
     title: `Review of ${ref(r)}: ${r.title}`,
     description: `ReviewLens review of ${repoRef(r)}: ${READY[v].toLowerCase()}, ${plural(issues.length, "issue")}.`,
     current: "review",
     body: `<main id="main" class="container page review"><div class="review__main">
 <header class="head"><h1>${esc(r.title)}</h1>${byline(r)}<p class="lede">${text(r.summary)}</p></header>
-<section class="panel verdict" aria-label="Verdict"><div class="verdict__top"><h2 class="verdict__value is-${v}">${READY[v]}</h2><p class="verdict__why">${text(r.verdict.reasoning)}</p></div><dl class="counts">${counts}</dl></section>
-${walkthrough}<h2 class="section-h">Issues</h2>${groups || `<p class="empty">No issues found in the ${r.files.length} files reviewed.</p>`}
+${tag}
+${walkthrough}${map ? `<h2 class="section-h" id="impact">What it reaches</h2>${map}` : ""}${spec}<h2 class="section-h">Issues</h2>${groups(own, "") || `<p class="empty">No issues found in the ${r.files.length} files reviewed.</p>`}${behindHtml}
 ${questions}${looseEnds}${notes.length ? `<div class="panel notes${notes.length > 1 ? " notes--two" : ""}">${notes.join("")}</div>` : ""}
 ${r.actions ? actionsPanel(r, issues) : ""}</div><aside class="rail" aria-label="About this pull request"><dl class="panel facts">${facts.map(([k, val]) => `<div><dt>${k}</dt><dd>${val}</dd></div>`).join("")}</dl>
 <section class="panel commits" aria-labelledby="commits-h"><h2 id="commits-h">Commits</h2><ol>${commits}</ol></section></aside></main>`,
@@ -319,7 +457,7 @@ function actionsPanel(r, issues) {
     form("status", "Status", choose("Change it", "status", Object.fromEntries(statuses.map((s) => [s, STATUS_LABEL[s]]))), "Preview the change"),
     issues.length && form("issue", "Follow-up issue", `<p class="act__hint">For issues left for later so this can merge on time.</p>${pick("Issues to follow up")}${write("note", "Opening note (optional)", "act-note")}<label><input type="checkbox" name="loose" value="yes" checked> Also note it as a loose end</label>`, "Preview the issue", true),
   ].filter(Boolean);
-  return `<h2 class="section-h" id="act">Act on this pull request</h2><p class="act__note">Each button opens a new tab that shows exactly what will happen. Nothing reaches GitHub until you confirm there.</p><div class="panel act">${forms.join("")}</div>`;
+  return `<section class="sign" aria-labelledby="act"><h2 class="section-h" id="act">Act on this pull request</h2><p class="act__note">Each button opens a new tab that shows exactly what will happen. Nothing reaches GitHub until you confirm there.</p><div class="panel act">${forms.join("")}</div></section>`;
 }
 
 // The page server's own pages: what an action will do, with the button that does it, and what happened.
@@ -330,15 +468,15 @@ export function actionPage(r, { title, body, act, fields, button }) {
     : `<p class="act__note">You can close this tab.</p>`;
   const about = r ? `<p class="byline"><a href="${esc(r.url)}">${esc(repoRef(r))}</a>: ${esc(r.title)}</p>` : "";
   return standalone(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${CSS}</style></head>
-<body><header class="bar"><div class="container bar__in"><span class="mark">ReviewLens</span></div></header>
-<main id="main" class="container page confirm"><header class="head"><h1>${esc(title)}</h1>${about}</header>${body}${confirm}</main></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(title)}"><style>${CSS}</style></head>
+<body><header class="bar"><div class="container bar__in"><span class="mark">${EYE}ReviewLens</span></div></header>
+<main id="main" class="container page confirm"><header class="head"><h1>${breakable(title)}</h1>${about}</header>${body}${confirm}</main></body></html>`,
     act
   );
 }
 
 const noteRow = (f) =>
-  `<tr class="note" id="note-${f.n}"><td colspan="3"><div class="issue">${record(f, `<h2 class="issue__title">${text(f.title)}</h2><span class="chip sev-${f.severity}">${GROUP[f.severity]}</span>${kindLabel(f) ? `<span class="chip">${esc(kindLabel(f))}</span>` : ""}`)}</div></td></tr>`;
+  `<tr class="note" id="note-${f.n}"><td colspan="3"><div class="issue">${record(f, `<h2 class="issue__title">${text(f.title)}</h2><span class="chip sev-${f.severity}">${GROUP[f.severity]}</span>${kindChips(f)}`)}</div></td></tr>`;
 
 function renderFile(f, i, issues) {
   const placed = new Set();
@@ -442,9 +580,9 @@ export function renderIndex(entries) {
 <p class="commit__sum">${READY[e.ready]}${counts.length ? ` · ${counts.join(", ")}` : ""}</p></li>`;
     })
     .join("");
-  return standalone(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ReviewLens reviews</title><style>${CSS}</style></head>
+  return standalone(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ReviewLens reviews</title><meta name="description" content="Every pull request and local change ReviewLens has reviewed for you, newest first."><style>${CSS}</style></head>
 <body><a class="skip" href="#main">Skip to the content</a>
-<header class="bar"><div class="container bar__in"><span class="mark">ReviewLens</span></div></header>
-<main id="main" class="container page"><header class="head"><h1>Reviews</h1><p class="lede">Every pull request and local change ReviewLens has reviewed for you, newest first.</p></header>
+<header class="bar"><div class="container bar__in"><span class="mark">${EYE}ReviewLens</span></div></header>
+<main id="main" class="container page reviews"><header class="head"><h1>Reviews</h1><p class="lede">Every pull request and local change ReviewLens has reviewed for you, newest first.</p></header>
 ${items ? `<section class="panel commits" aria-label="Reviews"><ol>${items}</ol></section>` : `<p class="empty">No reviews yet.</p>`}</main></body></html>`);
 }
