@@ -1,0 +1,560 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-30T20:54:55Z",
+  "title": "Design System: ReviewLens",
+  "extensions": {
+    "colorMeta": {
+      "stock": {
+        "role": "primary",
+        "displayName": "Conditional Yellow Stock",
+        "canonical": "oklch(86% 0.135 92)",
+        "tonalRamp": [
+          "oklch(15% 0.047 92)",
+          "oklch(26% 0.081 92)",
+          "oklch(37% 0.115 92)",
+          "oklch(48% 0.135 92)",
+          "oklch(59% 0.135 92)",
+          "oklch(70% 0.122 92)",
+          "oklch(82% 0.095 92)",
+          "oklch(95% 0.041 92)"
+        ]
+      },
+      "stock-2": {
+        "role": "primary",
+        "displayName": "Heavy Stock",
+        "canonical": "oklch(81% 0.14 89)",
+        "tonalRamp": [
+          "oklch(15% 0.049 89)",
+          "oklch(26% 0.084 89)",
+          "oklch(37% 0.119 89)",
+          "oklch(48% 0.14 89)",
+          "oklch(59% 0.14 89)",
+          "oklch(70% 0.126 89)",
+          "oklch(82% 0.098 89)",
+          "oklch(95% 0.042 89)"
+        ]
+      },
+      "stock-3": {
+        "role": "primary",
+        "displayName": "Pressed Stock",
+        "canonical": "oklch(76% 0.13 86)",
+        "tonalRamp": [
+          "oklch(15% 0.045 86)",
+          "oklch(26% 0.078 86)",
+          "oklch(37% 0.111 86)",
+          "oklch(48% 0.13 86)",
+          "oklch(59% 0.13 86)",
+          "oklch(70% 0.117 86)",
+          "oklch(82% 0.091 86)",
+          "oklch(95% 0.039 86)"
+        ]
+      },
+      "ink": {
+        "role": "secondary",
+        "displayName": "Warm Print Ink",
+        "canonical": "oklch(21% 0.03 80)",
+        "tonalRamp": [
+          "oklch(15% 0.01 80)",
+          "oklch(26% 0.018 80)",
+          "oklch(37% 0.025 80)",
+          "oklch(48% 0.03 80)",
+          "oklch(59% 0.03 80)",
+          "oklch(70% 0.027 80)",
+          "oklch(82% 0.021 80)",
+          "oklch(95% 0.009 80)"
+        ]
+      },
+      "ink-2": {
+        "role": "secondary",
+        "displayName": "Faded Ink",
+        "canonical": "oklch(33% 0.045 82)",
+        "tonalRamp": [
+          "oklch(15% 0.016 82)",
+          "oklch(26% 0.027 82)",
+          "oklch(37% 0.038 82)",
+          "oklch(48% 0.045 82)",
+          "oklch(59% 0.045 82)",
+          "oklch(70% 0.041 82)",
+          "oklch(82% 0.032 82)",
+          "oklch(95% 0.013 82)"
+        ]
+      },
+      "ink-rule": {
+        "role": "secondary",
+        "displayName": "Ink Hairline",
+        "canonical": "oklch(21% 0.03 80 / 0.55)",
+        "tonalRamp": [
+          "oklch(15% 0.01 80)",
+          "oklch(26% 0.018 80)",
+          "oklch(37% 0.025 80)",
+          "oklch(48% 0.03 80)",
+          "oklch(59% 0.03 80)",
+          "oklch(70% 0.027 80)",
+          "oklch(82% 0.021 80)",
+          "oklch(95% 0.009 80)"
+        ]
+      },
+      "command-type": {
+        "role": "secondary",
+        "displayName": "Command Type",
+        "canonical": "oklch(95% 0.02 90)",
+        "tonalRamp": [
+          "oklch(15% 0.007 90)",
+          "oklch(26% 0.012 90)",
+          "oklch(37% 0.017 90)",
+          "oklch(48% 0.02 90)",
+          "oklch(59% 0.02 90)",
+          "oklch(70% 0.018 90)",
+          "oklch(82% 0.014 90)",
+          "oklch(95% 0.006 90)"
+        ]
+      },
+      "bad": {
+        "role": "tertiary",
+        "displayName": "Verdict Red",
+        "canonical": "oklch(70% 0.17 25)",
+        "tonalRamp": [
+          "oklch(15% 0.059 25)",
+          "oklch(26% 0.102 25)",
+          "oklch(37% 0.145 25)",
+          "oklch(48% 0.17 25)",
+          "oklch(59% 0.17 25)",
+          "oklch(70% 0.153 25)",
+          "oklch(82% 0.119 25)",
+          "oklch(95% 0.051 25)"
+        ]
+      },
+      "amber": {
+        "role": "tertiary",
+        "displayName": "Verdict Amber",
+        "canonical": "oklch(82% 0.15 80)",
+        "tonalRamp": [
+          "oklch(15% 0.052 80)",
+          "oklch(26% 0.09 80)",
+          "oklch(37% 0.128 80)",
+          "oklch(48% 0.15 80)",
+          "oklch(59% 0.15 80)",
+          "oklch(70% 0.135 80)",
+          "oklch(82% 0.105 80)",
+          "oklch(95% 0.045 80)"
+        ]
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Graphite Ground",
+        "canonical": "oklch(17% 0.008 250)",
+        "tonalRamp": [
+          "oklch(15% 0.003 250)",
+          "oklch(26% 0.005 250)",
+          "oklch(37% 0.007 250)",
+          "oklch(48% 0.008 250)",
+          "oklch(59% 0.008 250)",
+          "oklch(70% 0.007 250)",
+          "oklch(82% 0.006 250)",
+          "oklch(95% 0.002 250)"
+        ]
+      },
+      "ground-2": {
+        "role": "neutral",
+        "displayName": "Raised Graphite",
+        "canonical": "oklch(21% 0.009 250)",
+        "tonalRamp": [
+          "oklch(15% 0.003 250)",
+          "oklch(26% 0.005 250)",
+          "oklch(37% 0.008 250)",
+          "oklch(48% 0.009 250)",
+          "oklch(59% 0.009 250)",
+          "oklch(70% 0.008 250)",
+          "oklch(82% 0.006 250)",
+          "oklch(95% 0.003 250)"
+        ]
+      },
+      "ground-3": {
+        "role": "neutral",
+        "displayName": "Sunk Graphite",
+        "canonical": "oklch(13.5% 0.007 250)",
+        "tonalRamp": [
+          "oklch(15% 0.002 250)",
+          "oklch(26% 0.004 250)",
+          "oklch(37% 0.006 250)",
+          "oklch(48% 0.007 250)",
+          "oklch(59% 0.007 250)",
+          "oklch(70% 0.006 250)",
+          "oklch(82% 0.005 250)",
+          "oklch(95% 0.002 250)"
+        ]
+      },
+      "on-ground": {
+        "role": "neutral",
+        "displayName": "Graphite White",
+        "canonical": "oklch(95% 0.005 250)",
+        "tonalRamp": [
+          "oklch(15% 0.002 250)",
+          "oklch(26% 0.003 250)",
+          "oklch(37% 0.004 250)",
+          "oklch(48% 0.005 250)",
+          "oklch(59% 0.005 250)",
+          "oklch(70% 0.005 250)",
+          "oklch(82% 0.003 250)",
+          "oklch(95% 0.002 250)"
+        ]
+      },
+      "on-ground-2": {
+        "role": "neutral",
+        "displayName": "Graphite Grey",
+        "canonical": "oklch(84% 0.008 250)",
+        "tonalRamp": [
+          "oklch(15% 0.003 250)",
+          "oklch(26% 0.005 250)",
+          "oklch(37% 0.007 250)",
+          "oklch(48% 0.008 250)",
+          "oklch(59% 0.008 250)",
+          "oklch(70% 0.007 250)",
+          "oklch(82% 0.006 250)",
+          "oklch(95% 0.002 250)"
+        ]
+      },
+      "on-ground-3": {
+        "role": "neutral",
+        "displayName": "Graphite Fine",
+        "canonical": "oklch(72% 0.01 250)",
+        "tonalRamp": [
+          "oklch(15% 0.003 250)",
+          "oklch(26% 0.006 250)",
+          "oklch(37% 0.009 250)",
+          "oklch(48% 0.01 250)",
+          "oklch(59% 0.01 250)",
+          "oklch(70% 0.009 250)",
+          "oklch(82% 0.007 250)",
+          "oklch(95% 0.003 250)"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Graphite Rule",
+        "canonical": "oklch(31% 0.01 250)",
+        "tonalRamp": [
+          "oklch(15% 0.003 250)",
+          "oklch(26% 0.006 250)",
+          "oklch(37% 0.009 250)",
+          "oklch(48% 0.01 250)",
+          "oklch(59% 0.01 250)",
+          "oklch(70% 0.009 250)",
+          "oklch(82% 0.007 250)",
+          "oklch(95% 0.003 250)"
+        ]
+      },
+      "rule-2": {
+        "role": "neutral",
+        "displayName": "Graphite Rule, Strong",
+        "canonical": "oklch(42% 0.012 250)",
+        "tonalRamp": [
+          "oklch(15% 0.004 250)",
+          "oklch(26% 0.007 250)",
+          "oklch(37% 0.01 250)",
+          "oklch(48% 0.012 250)",
+          "oklch(59% 0.012 250)",
+          "oklch(70% 0.011 250)",
+          "oklch(82% 0.008 250)",
+          "oklch(95% 0.004 250)"
+        ]
+      },
+      "twine": {
+        "role": "neutral",
+        "displayName": "Twine",
+        "canonical": "oklch(80% 0.035 85)",
+        "tonalRamp": [
+          "oklch(15% 0.012 85)",
+          "oklch(26% 0.021 85)",
+          "oklch(37% 0.03 85)",
+          "oklch(48% 0.035 85)",
+          "oklch(59% 0.035 85)",
+          "oklch(70% 0.032 85)",
+          "oklch(82% 0.025 85)",
+          "oklch(95% 0.011 85)"
+        ]
+      },
+      "twine-2": {
+        "role": "neutral",
+        "displayName": "Twine Shade",
+        "canonical": "oklch(66% 0.035 80)",
+        "tonalRamp": [
+          "oklch(15% 0.012 80)",
+          "oklch(26% 0.021 80)",
+          "oklch(37% 0.03 80)",
+          "oklch(48% 0.035 80)",
+          "oklch(59% 0.035 80)",
+          "oklch(70% 0.032 80)",
+          "oklch(82% 0.025 80)",
+          "oklch(95% 0.011 80)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The hero headline on the tag only, capped at 14ch."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "One per section, capped at 12 to 18ch, balanced."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "The stub's Install heading and sub-heads inside a section."
+      },
+      "lead": {
+        "displayName": "Lead",
+        "purpose": "Paragraphs under a section headline."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Running prose and the tag's lede."
+      },
+      "body-sm": {
+        "displayName": "Body Small",
+        "purpose": "Field entries, stub prose, the conditions; nav links at 500."
+      },
+      "small": {
+        "displayName": "Small",
+        "purpose": "Captions, fine print, the footer, ledger severities (600)."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase definition-list terms and the dial legend."
+      },
+      "label-dense": {
+        "displayName": "Label Dense",
+        "purpose": "Uppercase labels inside the tag's field grid."
+      },
+      "typed": {
+        "displayName": "Typed",
+        "purpose": "What ReviewLens wrote into the tag: entries, counts, status."
+      },
+      "command": {
+        "displayName": "Command",
+        "purpose": "Commands on a strip, file:line references, the chat transcript."
+      }
+    },
+    "shadows": [
+      {
+        "name": "hung-tag",
+        "value": "drop-shadow(0 22px 26px oklch(5% 0.01 250 / 0.55)) drop-shadow(0 2px 3px oklch(5% 0.01 250 / 0.5))",
+        "purpose": "A filter on the hero tag only, so the shadow follows its chamfered clip path."
+      },
+      {
+        "name": "lifted-screenshot",
+        "value": "0 30px 60px -30px oklch(0% 0 0 / 0.8)",
+        "purpose": "Screenshots on graphite."
+      },
+      {
+        "name": "lifted-screenshot-on-stock",
+        "value": "0 24px 40px -24px oklch(30% 0.08 75 / 0.75)",
+        "purpose": "Screenshots on stock, tinted warm."
+      },
+      {
+        "name": "punched-hole",
+        "value": "inset 0 2px 3px oklch(0% 0 0 / 0.75)",
+        "purpose": "A chosen dial position; the eyelet hole uses 0.7 alpha."
+      },
+      {
+        "name": "punched-hole-small",
+        "value": "inset 0 1.5px 2px oklch(0% 0 0 / 0.75)",
+        "purpose": "The 13px verdict punch in the field grid."
+      },
+      {
+        "name": "eyelet-edge",
+        "value": "inset 0 0 0 1px oklch(21% 0.03 80 / 0.55)",
+        "purpose": "The reinforced eyelet patch's printed edge."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Every transition and animation: exponential ease-out."
+      },
+      {
+        "name": "state",
+        "value": "160ms",
+        "purpose": "Hover and active colour changes on links, buttons and holes."
+      },
+      {
+        "name": "punch",
+        "value": "180ms",
+        "purpose": "A dial hole lands from half scale when chosen."
+      },
+      {
+        "name": "strike",
+        "value": "220ms",
+        "purpose": "Ledger items fade to struck-through when outside the chosen intensity."
+      },
+      {
+        "name": "settle",
+        "value": "1400ms",
+        "purpose": "Once on load, the hero tag settles on its string from -4deg."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "none",
+        "purpose": "prefers-reduced-motion: reduce removes animation and transitions."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone",
+        "value": "40rem"
+      },
+      {
+        "name": "nav-collapse",
+        "value": "52rem"
+      },
+      {
+        "name": "tag-portrait",
+        "value": "60rem"
+      },
+      {
+        "name": "split-stack",
+        "value": "64rem"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Install Button",
+      "kind": "button",
+      "refersTo": "button-install",
+      "description": "The one solid stock button: the nav strip's install action.",
+      "html": "<a class=\"ds-btn-install\" href=\"#install\">Install</a>",
+      "css": ".ds-btn-install { display: inline-block; padding: 6px 14px; border-radius: 4px; background: var(--stock); color: var(--ink); font-family: var(--font); font-size: 0.9375rem; font-weight: 600; text-decoration: none; transition: background-color 160ms var(--ease-out); } .ds-btn-install:hover { background: var(--stock-2); } .ds-btn-install:active { background: var(--stock-3); } .ds-btn-install:focus-visible { outline: 2px solid var(--stock); outline-offset: 3px; }"
+    },
+    {
+      "name": "Command Strip with Copy",
+      "kind": "custom",
+      "refersTo": "command-line",
+      "description": "A numbered ink slip on stock holding a command to run, with its copy button.",
+      "html": "<ol class=\"ds-cmds\"><li><code>claude plugin install <span>reviewlens@reviewlens</span></code><button class=\"ds-btn-copy\" type=\"button\">Copy</button></li></ol>",
+      "css": ".ds-cmds { display: grid; gap: 8px; margin: 0; padding: 16px; list-style: none; counter-reset: step; background: var(--stock); } .ds-cmds li { counter-increment: step; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; padding: 10px 10px 10px 12px; border-radius: 4px; background: var(--ink); color: oklch(95% 0.02 90); } .ds-cmds li::before { content: counter(step); padding-top: 1px; font-family: var(--mono); font-size: 0.8125rem; line-height: 1.5; color: var(--stock); } .ds-cmds code { flex: 1 1 10.5rem; min-width: 0; padding-top: 1px; font-family: var(--mono); font-size: 0.8125rem; line-height: 1.5; font-variant-numeric: tabular-nums slashed-zero; user-select: all; } .ds-cmds code span { white-space: nowrap; } .ds-btn-copy { margin-left: auto; min-height: 36px; padding: 0 10px; border: 1px solid oklch(95% 0.02 90 / 0.35); border-radius: 3px; background: transparent; color: oklch(95% 0.02 90); font-family: var(--font); font-size: 0.75rem; font-weight: 600; cursor: pointer; transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out); } .ds-btn-copy:hover { border-color: oklch(95% 0.02 90 / 0.7); background: oklch(95% 0.02 90 / 0.08); } .ds-btn-copy:active { background: oklch(95% 0.02 90 / 0.16); } .ds-btn-copy:focus-visible { outline: 2px solid var(--stock); outline-offset: 3px; border-radius: 2px; }"
+    },
+    {
+      "name": "Nav Strip",
+      "kind": "nav",
+      "refersTo": "nav-link",
+      "description": "The sticky printed strip on graphite: eye mark, section links, install button.",
+      "html": "<header class=\"ds-strip\"><a class=\"ds-mark\" href=\"#\"><svg viewBox=\"0 0 20 20\" width=\"20\" height=\"20\" aria-hidden=\"true\"><circle cx=\"10\" cy=\"10\" r=\"7.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\"/><circle cx=\"10\" cy=\"10\" r=\"3\" fill=\"currentColor\"/></svg><span>ReviewLens</span></a><nav class=\"ds-nav\"><a href=\"#page\">The page</a><a href=\"#intensity\">Intensity</a><a class=\"ds-nav-install\" href=\"#install\">Install</a></nav></header>",
+      "css": ".ds-strip { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 60px; padding: 0 24px; border-bottom: 1px solid var(--rule); background: var(--ground); color: var(--on-ground); font-family: var(--font); } .ds-mark { display: inline-flex; align-items: center; gap: 10px; color: inherit; font-size: 1.125rem; font-weight: 700; letter-spacing: -0.02em; text-decoration: none; } .ds-mark svg { color: var(--stock); } .ds-nav { display: flex; align-items: center; gap: 24px; font-size: 0.9375rem; font-weight: 500; } .ds-nav a { color: var(--on-ground-2); text-decoration: underline 1px transparent; text-underline-offset: 0.2em; transition: color 160ms var(--ease-out), text-decoration-color 160ms var(--ease-out); } .ds-nav a:hover { color: var(--on-ground); text-decoration-color: var(--rule-2); } .ds-nav a:focus-visible { outline: 2px solid var(--stock); outline-offset: 3px; border-radius: 2px; } .ds-nav .ds-nav-install { padding: 6px 14px; border-radius: 4px; background: var(--stock); color: var(--ink); font-weight: 600; text-decoration: none; } .ds-nav .ds-nav-install:hover { background: var(--stock-2); color: var(--ink); }"
+    },
+    {
+      "name": "Field Grid",
+      "kind": "card",
+      "refersTo": "field",
+      "description": "The tag's printed form: hairline-gap cells, dense labels, typed entries, punched verdict, blank sign-off.",
+      "html": "<dl class=\"ds-fields\"><div class=\"ds-field\"><dt>Pull request</dt><dd class=\"ds-typed\">northwind/courier #418</dd></div><div class=\"ds-field\"><dt>Files reviewed</dt><dd class=\"ds-typed\">all 8</dd></div><div class=\"ds-field ds-field-wide\"><dt>Verdict</dt><dd class=\"ds-punches\"><span class=\"ds-punch\">Ready to merge</span><span class=\"ds-punch ds-is-punched\">Ready to merge, with fixes</span></dd></div><div class=\"ds-field ds-field-wide\"><dt>Your sign-off</dt><dd><span class=\"ds-sign-line\"></span><span class=\"ds-typed ds-sign-note\">Nothing posted yet</span></dd></div></dl>",
+      "css": ".ds-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin: 0; border: 1px solid var(--ink-rule); background: var(--ink-rule); font-family: var(--font); color: var(--ink); } .ds-field { display: grid; align-content: start; gap: 4px; padding: 10px 12px 12px; background: var(--stock); } .ds-field-wide { grid-column: span 2; } .ds-field dt { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); } .ds-field dd { margin: 0; font-size: 0.9375rem; line-height: 1.4; } .ds-typed { font-family: var(--mono); font-size: 0.875rem; font-variant-numeric: tabular-nums slashed-zero; } .ds-punches { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 0.875rem; font-weight: 500; } .ds-punch { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); } .ds-punch::before { content: \"\"; width: 13px; height: 13px; border-radius: 50%; border: 1px solid var(--ink-2); } .ds-is-punched { color: var(--ink); font-weight: 700; } .ds-is-punched::before { border-color: transparent; background: var(--ground); box-shadow: inset 0 1.5px 2px oklch(0% 0 0 / 0.75); } .ds-sign-line { display: block; height: 18px; border-bottom: 1.5px dotted var(--ink); } .ds-sign-note { display: block; margin-top: 6px; color: var(--ink-2); font-size: 0.75rem; }"
+    },
+    {
+      "name": "Intensity Dial",
+      "kind": "input",
+      "refersTo": "dial",
+      "description": "A printed strip of three punch positions; radios and CSS only.",
+      "html": "<fieldset class=\"ds-dial\"><legend>Pick an intensity</legend><input type=\"radio\" name=\"ds-level\" id=\"ds-lv-1\"><label for=\"ds-lv-1\"><span class=\"ds-hole\"></span>Chill</label><input type=\"radio\" name=\"ds-level\" id=\"ds-lv-2\" checked><label for=\"ds-lv-2\"><span class=\"ds-hole\"></span>Moderate</label><input type=\"radio\" name=\"ds-level\" id=\"ds-lv-3\"><label for=\"ds-lv-3\"><span class=\"ds-hole\"></span>Assertive</label></fieldset>",
+      "css": ".ds-dial { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; margin: 0; padding: 16px 24px; border: 0; border-radius: 4px; background: var(--stock); color: var(--ink); font-family: var(--font); } .ds-dial legend { float: left; margin-right: auto; padding: 0; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); } .ds-dial input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; } .ds-dial label { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding-inline: 4px; border-radius: 4px; font-size: 1.0625rem; font-weight: 600; cursor: pointer; } .ds-hole { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--ink); transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out); } .ds-dial label:hover .ds-hole { background: var(--stock-2); } .ds-dial input:checked + label .ds-hole { border-color: transparent; background: var(--ground); box-shadow: inset 0 2px 3px oklch(0% 0 0 / 0.75); animation: ds-punch 180ms var(--ease-out); } .ds-dial input:focus-visible + label { outline: 2px solid var(--ink); outline-offset: 2px; } @keyframes ds-punch { from { scale: 0.5; } } @media (prefers-reduced-motion: reduce) { .ds-dial input:checked + label .ds-hole { animation: none; } }"
+    },
+    {
+      "name": "Issue Ledger",
+      "kind": "custom",
+      "refersTo": "ledger-severity-critical",
+      "description": "A ruled list of issues on graphite: severity, issue, file:line; red and amber only on severities.",
+      "html": "<ol class=\"ds-ledger\"><li><span class=\"ds-sev ds-sev-critical\">Must fix</span><span>Retries still go to an endpoint after it’s disabled</span><span class=\"ds-at\">deliver.js:19</span></li><li><span class=\"ds-sev ds-sev-important\">Should fix</span><span>Every 4xx is retried, 410 Gone included</span><span class=\"ds-at\">deliver.js:25-26</span></li><li><span class=\"ds-sev\">Nice to have</span><span class=\"ds-struck\">The docs table skips tries 4 to 8</span><span class=\"ds-at\">webhooks.md:45-51</span></li></ol>",
+      "css": ".ds-ledger { display: grid; margin: 0; padding: 0 16px; list-style: none; border-top: 1px solid var(--rule); background: var(--ground); color: var(--on-ground); font-family: var(--font); font-size: 1.0625rem; } .ds-ledger li { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) auto; gap: 16px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--rule); } .ds-sev { font-size: 0.875rem; font-weight: 600; color: var(--on-ground-3); } .ds-sev-critical { color: var(--bad); font-weight: 700; } .ds-sev-important { color: var(--amber); } .ds-at { font-family: var(--mono); font-size: 0.8125rem; color: var(--on-ground-3); font-variant-numeric: tabular-nums slashed-zero; } .ds-struck { color: var(--on-ground-3); text-decoration: line-through 1px var(--on-ground-3); transition: color 220ms var(--ease-out); }"
+    },
+    {
+      "name": "Review Tag",
+      "kind": "custom",
+      "refersTo": "tag",
+      "description": "The signature: a chamfered stock tag with a reinforced eyelet and a perforated heavy-stock stub.",
+      "html": "<div class=\"ds-tag\"><div class=\"ds-tag-eye\"></div><div class=\"ds-tag-main\"><p class=\"ds-tag-h\">It reads every change. You make the call.</p><p class=\"ds-tag-print\">ReviewLens review tag, version 2.0.0</p></div><div class=\"ds-tag-stub\"><p class=\"ds-tag-stub-h\">Install</p></div></div>",
+      "css": ".ds-tag { --chamfer: 32px; display: grid; grid-template-columns: 72px minmax(0, 1fr) 30%; min-height: 220px; background: var(--stock); color: var(--ink); font-family: var(--font); clip-path: polygon(var(--chamfer) 0, 100% 0, 100% 100%, var(--chamfer) 100%, 0 calc(100% - var(--chamfer)), 0 var(--chamfer)); border-radius: 0 6px 6px 0; rotate: -1.1deg; } .ds-tag-eye { position: relative; align-self: center; justify-self: center; width: 48px; height: 48px; border-radius: 50%; background: var(--stock-2); box-shadow: inset 0 0 0 1px var(--ink-rule); } .ds-tag-eye::after { content: \"\"; position: absolute; inset: 14px; border-radius: 50%; background: var(--ground); box-shadow: inset 0 2px 3px oklch(0% 0 0 / 0.7); } .ds-tag-main { display: grid; align-content: space-between; gap: 16px; padding: 24px 24px 20px 8px; } .ds-tag-h { margin: 0; font-size: 2rem; font-weight: 700; letter-spacing: -0.04em; line-height: 0.98; } .ds-tag-print { margin: 0; padding-top: 12px; border-top: 2px solid var(--ink); font-size: 0.875rem; font-weight: 700; } .ds-tag-stub { position: relative; padding: 24px; background: var(--stock-2); border-left: 2px dashed var(--ink); } .ds-tag-stub::before, .ds-tag-stub::after { content: \"\"; position: absolute; left: -11px; width: 22px; height: 22px; border-radius: 50%; background: var(--ground); } .ds-tag-stub::before { top: -11px; } .ds-tag-stub::after { bottom: -11px; } .ds-tag-stub-h { margin: 0; font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }"
+    },
+    {
+      "name": "Screenshot Frame",
+      "kind": "card",
+      "refersTo": "screenshot",
+      "description": "The product's own interface, lifted off the ground and captioned.",
+      "html": "<figure class=\"ds-shot\"><div class=\"ds-shot-img\" role=\"img\" aria-label=\"A review page\"></div><figcaption>The review of a made-up pull request.</figcaption></figure>",
+      "css": ".ds-shot { display: grid; gap: 12px; margin: 0; padding: 24px; background: var(--ground); font-family: var(--font); } .ds-shot-img { aspect-ratio: 16 / 10; border: 1px solid var(--rule-2); border-radius: 10px; background: var(--ground-2); box-shadow: 0 30px 60px -30px oklch(0% 0 0 / 0.8); } .ds-shot figcaption { color: var(--on-ground-3); font-size: 0.875rem; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Inspector's Tag",
+    "overview": "ReviewLens is an inspector who fills in the tag and leaves the signature to you. The site is built from one physical object and its parts: a tie-on inspection tag in conditional-yellow stock, its printed field grid, its punched choices, and its perforated tear-off stub. The tag hangs over the product's own graphite equipment ground, which is where the real interface (the dashboard screenshots) lives. Everything printed on the stock is in warm black ink; everything a machine wrote is typed in mono.\n\nThe voice is plain, specific and unhyped. Density is a printed form's: small bold labels, hairline rules, dense definition rows, and generous bands of space between sections. What ReviewLens has done is printed solid; what waits on you is left open (an unpunched hole, a blank sign-off line). The form itself never moves. Only its entries change: the tag settles once on its string at load, and a hole punches when you pick an intensity.\n\nThe site rejects the category's default developer-tool page: the dark hero with a terminal mockup and a row of feature cards. Information sits in field grids and ruled sheets, never in cards.",
+    "keyCharacteristics": [
+      "Two materials: graphite ground and yellow tag stock, each owning whole regions.",
+      "Printed in Host Grotesk, typed in Atkinson Hyperlegible Mono.",
+      "One state vocabulary: a punched hole is chosen, an open ring or blank line waits on you.",
+      "Every hole, notch and punch shows the graphite ground through it.",
+      "Flat print, with physical depth only for the hung tag, the lifted screenshots and the holes.",
+      "One motion grammar: things are hung and punched."
+    ],
+    "rules": [
+      {
+        "name": "The Stock Owns Regions Rule",
+        "body": "Yellow is a material, not a highlight. It appears as whole regions or printed objects you could tear off, and as the system's own marks (eye, focus, caret, step numerals). It never colours a word of prose or a heading on graphite.",
+        "section": "colors"
+      },
+      {
+        "name": "The Ink On Stock Rule",
+        "body": "On stock, every text colour and rule comes from the ink family (ink, faded ink, ink hairline). No graphite neutral and no grey ever sits on yellow; focus rings and selection switch to ink inside stock regions.",
+        "section": "colors"
+      },
+      {
+        "name": "The Verdict Only Rule",
+        "body": "Red and amber appear only as severity labels. Colour on this site is the stock, the graphite, or a verdict, nothing else.",
+        "section": "colors"
+      },
+      {
+        "name": "The Printed Or Typed Rule",
+        "body": "Host Grotesk is everything printed on the form; Atkinson Hyperlegible Mono is only what a machine typed in: entries, commands, paths, code, file:line. Mono is never a label, a heading or a mood.",
+        "section": "typography"
+      },
+      {
+        "name": "The Printed Label Rule",
+        "body": "Small bold uppercase labels exist only as the term of a field or definition row, in faded ink or graphite. Nothing sits above a headline.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hung Object Rule",
+        "body": "Only the tag and the screenshots cast shadows, and only downward with a soft blur. No card, button or panel is ever lifted.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Holes Go In Rule",
+        "body": "Depth on the form is subtractive: a punch, the eyelet and the stub's notches are cut through to the ground, with an inset shadow on their top edge.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Holes Show Ground Rule",
+        "body": "Every hole, notch and punch is filled with the graphite ground colour, so it reads as cut through the stock, never as a dark dot printed on it.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "Do give stock whole regions (a tag, a band, a strip, a button) and keep every colour on it in the ink family.",
+      "Do set what a machine wrote (entries, commands, paths, file:line) in Atkinson Hyperlegible Mono with tabular, slashed-zero numerals, and everything else in Host Grotesk.",
+      "Do show a choice as a punched hole and anything waiting on the reader as an open ring or a blank line.",
+      "Do fill every hole and notch with the graphite ground colour (oklch(17% 0.008 250)) and give it an inset shadow on its top edge.",
+      "Do draw grids with 1px gaps over the hairline colour, and lists as ruled rows under a top rule.",
+      "Do theme the browser's own surfaces: a stock focus ring (ink inside stock), stock caret, 32% stock selection (22% ink on stock), graphite scrollbar.",
+      "Do keep motion to things being hung and punched, on cubic-bezier(0.16, 1, 0.3, 1), and switch it all off under reduced motion."
+    ],
+    "donts": [
+      "Don't build feature cards, a dark hero with a terminal mockup, or any row of same-size boxes; use a field grid or a ruled sheet.",
+      "Don't put a label above a headline; labels only name a field or a definition row.",
+      "Don't use grey or graphite neutrals on stock, or yellow for emphasis in prose on graphite.",
+      "Don't use red or amber outside a severity or verdict.",
+      "Don't use mono for labels, headings or atmosphere.",
+      "Don't lift buttons, panels or rows with shadows; only the tag and screenshots cast them.",
+      "Don't animate the form itself; only its entries change."
+    ]
+  }
+}

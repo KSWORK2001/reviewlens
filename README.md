@@ -140,6 +140,10 @@ The reviewer's prompt adapts [superpowers](https://github.com/obra/superpowers),
 
 ReviewLens used to be a GitHub App that answered `/review` comments and posted its review on the PR. That server is in the git history before version 2.0.0.
 
+## Website
+
+https://reviewlens-beta-seven.vercel.app, from `site/`: plain HTML and CSS, made with [impeccable](https://github.com/pbakaus/impeccable). Its product shots are the real dashboard rendered from a made-up review. To publish a change: `cd site && npx vercel deploy --prod` (link it first with `npx vercel link --project reviewlens`).
+
 ## Development
 
 ```bash

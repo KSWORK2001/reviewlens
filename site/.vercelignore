@@ -1,0 +1,7 @@
+.impeccable
+PRODUCT.md
+DESIGN.md
+img/*.webp.json
+.env*
+.vercel
+.gitignore
