@@ -148,7 +148,8 @@ test("page server: serves pages behind its key, previews each action, and acts o
   assert.match((await post([["id", ID], ["do", "review"], ["event", "comment"], ["asks", "3"]])).text, /This review has no question 3/);
 });
 
-test("your own change: answers typed on its page go to Claude through `answers`, local reviews included", async (t) => {
+// The timeout: a broken `answers --wait` waits a day, and node --test has none of its own.
+test("your own change: answers typed on its page go to Claude through `answers`, local reviews included", { timeout: 20_000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "reviewlens-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const r = { ...(await reviewChanges(change, { client })), number: null, url: null, mine: true };
@@ -168,16 +169,16 @@ test("your own change: answers typed on its page go to Claude through `answers`,
   assert.match(sent.text, new RegExp(`<h1>Sent to Claude</h1>[\\s\\S]*<a href="/${KEY}/${ID}/index.html">Back to the review</a>`));
   assert.deepEqual(JSON.parse(readFileSync(answersFile(dir, ID), "utf8")), [{ n: 2, question: "Tests?", file: "src/app.js", line: null, answer: "No tests yet: next PR." }]);
 
-  // What Claude runs: the last answers, or (in the background) the next ones the moment they're sent.
+  // What Claude runs: the last answers, or (in the background) ones it hasn't printed yet, the moment they're sent.
   const cli = (...args) =>
     new Promise((resolve, reject) =>
       execFile(process.execPath, [fileURLToPath(new URL("../src/local.js", import.meta.url)), ...args], { env: { ...process.env, DATA_DIR: dir, REVIEWLENS_PORT: "off" } }, (err, out) => (err ? reject(err) : resolve(out)))
     );
-  assert.equal(await cli("answers", ID), "Q2. Tests? (src/app.js)\nAnswer: No tests yet: next PR.\n");
+  assert.equal(await cli("answers", ID, "--wait"), "Q2. Tests? (src/app.js)\nAnswer: No tests yet: next PR.\n", "answers sent before it started still reach Claude");
   const waiting = cli("answers", ID, "--wait");
-  await new Promise((resolve) => setTimeout(resolve, 1000)); // so it has seen the answers already sent
   await answer("Because `b` logs in.", "");
-  assert.equal(await waiting, "Q1. Why b? (src/app.js:2)\nAnswer: Because `b` logs in.\n");
+  assert.equal(await waiting, "Q1. Why b? (src/app.js:2)\nAnswer: Because `b` logs in.\n", "and then only new ones");
+  assert.equal(await cli("answers", ID), "Q1. Why b? (src/app.js:2)\nAnswer: Because `b` logs in.\n");
 });
 
 test("pages without the page server, and local reviews, have no buttons", async () => {

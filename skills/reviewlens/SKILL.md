@@ -44,7 +44,7 @@ A pull request's page has buttons to comment, approve, request changes, merge, c
 
 The browser setting is `${user_config.browser}`, typed by hand. When it isn't `desktop` (in any case) and you have the Browser pane tools (`preview_start` and `preview_eval`, in the Claude desktop app), add `--no-open` to the review command, and once the review finishes show its page in the Browser pane:
 
-1. Make sure the user's project has a `reviewlens` configuration in `.claude/launch.json`, and create the file if there's none, keeping any other configurations. The first time, tell the user you added it. It runs the page server for the pane: `{ "name": "reviewlens", "runtimeExecutable": "node", "runtimeArgs": ["<plugin folder>/src/local.js", "serve", "--pane"], "port": <the page link's port> }`, where `<plugin folder>` is the absolute path in `${CLAUDE_PLUGIN_ROOT}`.
+1. Make sure the user's project has a `reviewlens` configuration in `.claude/launch.json`, and create the file if there's none, keeping any other configurations. The first time, tell the user you added it. It runs the page server for the pane: `{ "name": "reviewlens", "runtimeExecutable": "node", "runtimeArgs": ["<plugin folder>/src/local.js", "serve", "--pane"], "port": <the page link's port> }`, where `<plugin folder>` is the absolute path in `${CLAUDE_PLUGIN_ROOT}`. Check an existing one every time: a plugin update moves the plugin folder, and the port can change, so update its `runtimeArgs` path and `port` when they differ from these.
 2. Start it with `preview_start`. If it says that port was taken and it picked another, that's expected: the page server already has it.
 3. Go to the page with `preview_eval`: `location.href = "<the page link>"`.
 

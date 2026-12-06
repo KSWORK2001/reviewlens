@@ -385,11 +385,11 @@ export function renderOverview(r, base) {
     reply === REPLY.answers
       ? `<div class="field"><label for="answer-${i}">Your answer</label><textarea id="answer-${i}" name="answer" rows="2"></textarea></div>`
       : reply ? `<label><input type="checkbox" name="asks" value="${i + 1}"> Ask this on the pull request</label>` : "";
-  const asked = `<ol class="panel ledger">${r.questions.map((q, i) => `<li class="issue"><div class="issue__n mono">Q${i + 1}</div><div class="issue__body"><div class="issue__head"><h3 class="issue__title">${text(q.question)}</h3>${fileAt(q)}</div>${below(i)}</div></li>`).join("")}</ol>`;
+  const questionList = `<ol class="panel ledger">${r.questions.map((q, i) => `<li class="issue"><div class="issue__n mono">Q${i + 1}</div><div class="issue__body"><div class="issue__head"><h3 class="issue__title">${text(q.question)}</h3>${fileAt(q)}</div>${below(i)}</div></li>`).join("")}</ol>`;
   const hidden = (fields) => Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join("");
   const questions = r.questions.length
     ? `<h2 class="section-h" id="questions">Questions for the author</h2>${
-        reply ? `<p class="ask__note">${reply.note}</p><form class="ask" method="post" action="${esc(r.actions.url)}">${hidden({ id: r.actions.id, ...reply.fields })}${asked}<button class="btn" type="submit">${reply.button}</button></form>` : asked
+        reply ? `<p class="ask__note">${reply.note}</p><form class="ask" method="post" action="${esc(r.actions.url)}">${hidden({ id: r.actions.id, ...reply.fields })}${questionList}<button class="btn" type="submit">${reply.button}</button></form>` : questionList
       }`
     : "";
   const done = new Map(r.looseEndsDone.map((n) => [n.id, n]));

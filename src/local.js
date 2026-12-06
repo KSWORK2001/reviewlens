@@ -116,9 +116,10 @@ async function serve([mode]) {
     if (!(await ensureServer())) return void (process.exitCode = 1);
     console.log(`Your reviews, with working buttons: ${SERVER}/${key}/index.html`);
     // The Browser pane shows pages only while a process it started runs. The page server itself runs on its own,
-    // so the buttons keep working with the pane closed.
+    // so the buttons keep working with the pane closed. While the pane is open, an hourly ping keeps the server from
+    // stopping for lack of use, and starts it again if it stopped anyway.
     // shortcut: the pane's process may not see a REVIEWLENS_PORT set in your shell; put it in launch.json's env if so.
-    if (mode === "--pane") setInterval(() => {}, 1 << 30);
+    if (mode === "--pane") setInterval(ensureServer, 60 * 60 * 1000);
     return;
   }
   const server = reviewServer({ dir: DIR, key, octokit: ghOctokit() });
@@ -224,22 +225,26 @@ async function issue([id], { picks }) {
   console.log(`Opened: ${await openFollowUpIssue(ghOctokit(), r, { picks, note: await stdin() })}`);
 }
 
-// The answers last sent from a review's page. --wait waits up to a day for the next ones, so Claude, running it in
-// the background, gets them the moment they're sent.
+// The answers last sent from a review's page. --wait waits up to a day for ones it hasn't printed yet, so Claude,
+// running it in the background, gets them the moment they're sent, even if they were sent before it started.
 async function answers([id, wait]) {
   if (!UUID.test(id ?? "")) throw new Error("Give the review ID printed after the review.");
   const file = answersFile(DIR, id);
+  const printed = join(DIR, `${id}.answers.seen`); // when the answers it last printed were sent
   const sent = () => stat(file).then((s) => s.mtimeMs, () => 0);
   if (wait === "--wait") {
-    const before = await sent();
-    for (const end = Date.now() + 24 * 60 * 60 * 1000; (await sent()) === before; ) {
+    const seen = Number(await readFile(printed, "utf8").catch(() => 0));
+    for (const end = Date.now() + 24 * 60 * 60 * 1000; (await sent()) === seen; ) {
       if (Date.now() > end) return console.log("No answers came in a day.");
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }
+  // Stamped before reading, so answers replaced in between are printed again rather than skipped.
+  const stamp = await sent();
   const list = JSON.parse(await readFile(file, "utf8").catch((err) => (err.code === "ENOENT" ? "[]" : Promise.reject(err))));
   if (!list.length) return console.log("No answers yet.");
   console.log(list.map((a) => `Q${a.n}. ${a.question} (${a.file}${a.line == null ? "" : `:${a.line}`})\nAnswer: ${a.answer}`).join("\n\n"));
+  await writeFile(printed, String(stamp), { mode: 0o600 });
 }
 
 async function note([sub, ...ids], { repo }) {

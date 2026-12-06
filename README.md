@@ -84,9 +84,10 @@ A pull request's page has the buttons a reviewer has on GitHub, under **Approve,
 - **Merge:** create a merge commit, squash, or rebase, and delete the branch if you like
 - **Status:** close or reopen, mark ready for review, or convert to a draft
 - **Follow-up issue:** the issues you tick as a checklist that links back to the PR, also noted as a loose end, for when a PR has to merge for a deadline and the rest can wait
-- **Ask the author:** on someone else's PR, the questions for the author you tick, as one comment with each question on its line when that line changed. The rest are yours to handle.
 
 Each button first shows exactly what will be posted or done, with a link back to the review. Nothing reaches GitHub until you click the button on that page. Approving and merging are refused once the PR has commits the review didn't see.
+
+On someone else's PR, each question under **Questions for the author** has an **Ask this on the pull request** checkbox. The ones you tick are asked there as one comment, each on its line when that line changed, after the same preview. The rest are yours to handle.
 
 The buttons work through a small server that reviews start on your computer. It listens only on `127.0.0.1` port 47821, every URL holds a secret key from `~/.reviewlens/server-key`, and it stops after a day without use. If a button's page can't be reached, ask Claude to run `/reviewlens serve`, which starts the server and gives you the link to your reviews. Set `REVIEWLENS_PORT` to use another port, or to `off` for plain pages without buttons. Reviews of local changes have no pull request, so their pages have only the answer boxes for the questions.
 
@@ -118,7 +119,7 @@ Each run reviews only pull requests that are new or have new commits, so a quiet
 | File | What it does |
 | --- | --- |
 | `.claude-plugin/`, `skills/reviewlens/SKILL.md` | The plugin (with its intensity and browser settings), its marketplace entry, and the `/reviewlens` skill, which runs reviews and asks before any action |
-| `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue`, `note` and `serve` |
+| `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue`, `note`, `answers` and `serve` |
 | `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer and ponytail's review checks. Then it hunts the riskiest files for suspected bugs and checks each suspect against the code in a call of its own |
 | `src/actions.js`, `src/notes.js` | Posting a review, merging, changing a PR's status or opening a follow-up issue, and your loose ends |
 | `src/server.js` | The page server: serves the pages, previews what a button will do, and does it when you confirm |
