@@ -15,11 +15,11 @@ async function now(octokit, r) {
 }
 
 // GitHub rejects the whole review if any line comment doesn't map onto the diff, so on that error it posts again
-// with every picked issue in the body.
-export async function postReview(octokit, r, { action, picks, body }) {
+// with every picked issue and question (asks) in the body.
+export async function postReview(octokit, r, { action, picks, asks = [], body }) {
   const event = EVENTS[action];
   if (!event) throw new Error(`The action must be approve, request-changes or comment, not "${action}".`);
-  checkReview({ action, body });
+  checkReview({ action, body, asks });
   const { moved } = await now(octokit, r);
   if (moved) {
     // Approving would sign off on commits nobody reviewed; comments and change requests still stand.
@@ -27,21 +27,21 @@ export async function postReview(octokit, r, { action, picks, body }) {
     console.error(`Note: ${moved}.`);
   }
   const post = (inline) => {
-    let { body: text, comments } = githubReview(r, { picks, body, inline });
+    let { body: text, comments } = githubReview(r, { picks, asks, body, inline });
     if (text.length > MAX_BODY) text = `${text.slice(0, MAX_BODY - 20)}\n\n…cut short.`;
     return octokit.rest.pulls.createReview({ owner: r.owner, repo: r.repo, pull_number: r.number, commit_id: r.headSha, event, body: text, comments });
   };
   const { data } = await post(true).catch((err) => {
-    if (err.status !== 422 || !picks.length) throw err;
-    console.error("GitHub rejected a line comment, so every issue goes in the review's text instead.");
+    if (err.status !== 422 || !(picks.length || asks.length)) throw err;
+    console.error("GitHub rejected a line comment, so every issue and question goes in the review's text instead.");
     return post(false);
   });
   return data.html_url;
 }
 
-// GitHub needs text to comment or request changes; only an approval can go without.
-export function checkReview({ action, body }) {
-  if (action !== "approve" && !body.trim()) throw new Error("Write your review first: GitHub needs text to comment or request changes.");
+// GitHub needs text to comment or request changes; only an approval, or questions to ask, can go without.
+export function checkReview({ action, body, asks = [] }) {
+  if (action !== "approve" && !body.trim() && !asks.length) throw new Error("Write your review first: GitHub needs text to comment or request changes.");
 }
 
 // Merges only the commits that were reviewed: GitHub refuses if the head moves, even between the check and the merge.

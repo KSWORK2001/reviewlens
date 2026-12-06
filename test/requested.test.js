@@ -27,7 +27,8 @@ process.stdin.resume().on("end", () => process.stdout.write(JSON.stringify({ is_
   recommendations: [], verdict: { ready: "yes", reasoning: "Fine." }, commits: [] } })));
 `;
 
-test("requested: reviews PRs waiting for you, skips them until new commits arrive, never writes to GitHub", (t) => {
+// Skipped on Windows: Node starts only .exe and .com files there, so the fake gh and claude scripts can't stand in.
+test("requested: reviews PRs waiting for you, skips them until new commits arrive, never writes to GitHub", { skip: process.platform === "win32" }, (t) => {
   const dir = mkdtempSync(join(tmpdir(), "reviewlens-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [name, body] of [["gh", GH], ["claude", CLAUDE]]) {

@@ -3,7 +3,7 @@
 // name (so a site can't reach it by pointing its own domain there), and every URL starts with a secret key kept in
 // ~/.reviewlens, so other sites and other users on this computer can't use it.
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { text as readBody } from "node:stream/consumers";
@@ -24,7 +24,21 @@ const hint = (s) => `<p>${s}</p>`;
 const MOVED = hint("GitHub refuses this if the pull request has new commits since this review.");
 const DONE = { close: "Closed", reopen: "Reopened", ready: "Marked ready for review:", draft: "Converted to a draft:" };
 const picksOf = (form) => form.getAll("issues").map(Number);
+const asksOf = (form) => form.getAll("asks").map(Number);
 const looseEnd = (r, url, picks) => `Follow-ups from #${r.number} (${r.title}) are in ${url}: issues ${picks.join(", ")} of its ReviewLens review`;
+
+// Where the answers to a review's questions wait for `answers <review ID>`, which hands them to Claude.
+export const answersFile = (dir, id) => join(dir, `${id}.answers.json`);
+
+// The answers typed on the page, one textarea per question in order; each send replaces the last.
+async function saveAnswers(dir, id, r, typed) {
+  const answers = r.questions.flatMap((q, i) => (typed[i]?.trim() ? [{ n: i + 1, question: q.question, file: q.file, line: q.line, answer: typed[i].trim() }] : []));
+  if (!answers.length) throw new Error("Write an answer first.");
+  const file = answersFile(dir, id);
+  const tmp = `${file}.${randomUUID()}`;
+  await writeFile(tmp, JSON.stringify(answers), { mode: 0o600 });
+  await rename(tmp, file); // whole, so a waiting `answers --wait` never reads half of it
+}
 
 // What the action will do, shown before anything is sent. It checks what the action itself checks, so a mistake
 // shows up here and not after confirming.
@@ -35,13 +49,16 @@ function preview(r, form) {
     case "review": {
       const action = form.get("event") ?? "";
       if (!Object.hasOwn(EVENT_LABEL, action)) throw new Error("Pick comment, approve or request changes.");
-      checkReview({ action, body: form.get("body") ?? "" });
-      const { body, comments } = githubReview(r, { picks, body: form.get("body") ?? "" });
+      const asks = asksOf(form);
+      // The questions' form has no review text, so the only thing it can be missing is a question.
+      if (!form.has("body") && !asks.length) throw new Error("Tick at least one question to ask.");
+      checkReview({ action, body: form.get("body") ?? "", asks });
+      const { body, comments } = githubReview(r, { picks, asks, body: form.get("body") ?? "" });
       const where = (c) => `${c.path}:${c.start_line ? `${c.start_line}-` : ""}${c.line}`;
       return {
         title: `${EVENT_LABEL[action]}: ${pr}`,
         body: `<h2>Review text</h2>${body ? pre(body) : hint("None.")}${
-          comments.length ? `<h2>Line comments</h2>${comments.map((c) => `<h3 class="mono">${esc(where(c))}</h3>${pre(c.body)}`).join("")}${hint("If GitHub won’t take a line comment, every issue goes in the review text instead.")}` : ""
+          comments.length ? `<h2>Line comments</h2>${comments.map((c) => `<h3 class="mono">${esc(where(c))}</h3>${pre(c.body)}`).join("")}${hint("If GitHub won’t take a line comment, every issue and question goes in the review text instead.")}` : ""
         }${action === "approve" ? MOVED : ""}`,
         button: `${EVENT_LABEL[action]} on GitHub`,
       };
@@ -77,7 +94,7 @@ async function perform(r, form, { octokit, dir }) {
   const picks = picksOf(form);
   switch (form.get("do")) {
     case "review":
-      return { url: await postReview(octokit, r, { action: form.get("event"), picks, body: form.get("body") ?? "" }), message: `Posted your review on ${pr}.` };
+      return { url: await postReview(octokit, r, { action: form.get("event"), picks, asks: asksOf(form), body: form.get("body") ?? "" }), message: `Posted your review on ${pr}.` };
     case "merge": {
       const wanted = form.get("delete") === "yes";
       const { url, branchDeleted, branchError } = await mergePullRequest(octokit, r, { method: form.get("method"), deleteBranch: wanted });
@@ -116,7 +133,7 @@ export function reviewServer({ dir, key, octokit }) {
     };
     const { port } = server.address();
     const act = `http://127.0.0.1:${port}/${key}/act`;
-    let r;
+    let r, back;
     try {
       if (req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) return send(403, "");
       const { pathname } = new URL(req.url, `http://127.0.0.1:${port}`);
@@ -137,18 +154,23 @@ export function reviewServer({ dir, key, octokit }) {
       const id = form.get("id") ?? "";
       if (!UUID.test(id)) throw new Error("This page doesn't name a review.");
       r = JSON.parse(await readFile(join(dir, `${id}.json`), "utf8"));
+      back = `/${key}/${id}/index.html`;
+      if (!shown && form.get("do") === "answers") {
+        await saveAnswers(dir, id, r, form.getAll("answer"));
+        return send(200, actionPage(r, { title: "Sent to Claude", body: hint("If Claude is waiting for them in the chat, it has them now. If not, tell Claude you answered."), back }));
+      }
       if (!r.number) throw new Error("That review is of local changes, so there's no pull request to act on.");
       if (!shown) {
         const page = preview(r, form);
         const next = randomUUID();
         previews.set(next, { form });
-        return send(200, actionPage(r, { act, fields: new URLSearchParams({ confirm: next }), ...page }));
+        return send(200, actionPage(r, { act, fields: new URLSearchParams({ confirm: next }), back, ...page }));
       }
       shown.outcome ??= perform(r, form, { octokit, dir }); // claimed before anything is awaited
       const { url, message } = await shown.outcome;
-      send(200, actionPage(r, { title: "Done", body: hint(`${esc(message)} <a href="${esc(url)}">See it on GitHub</a>.`) }));
+      send(200, actionPage(r, { title: "Done", body: hint(`${esc(message)} <a href="${esc(url)}">See it on GitHub</a>.`), back }));
     } catch (err) {
-      send(err.code === "ENOENT" ? 404 : 400, actionPage(r, { title: "Not done", body: hint(esc(err.stderr?.toString().trim() || err.message)) }));
+      send(err.code === "ENOENT" ? 404 : 400, actionPage(r, { title: "Not done", body: hint(esc(err.stderr?.toString().trim() || err.message)), back }));
     }
   });
   return server;

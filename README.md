@@ -5,7 +5,7 @@ A personal Claude Code plugin that helps you review code, so a 500-line AI-writt
 In a Claude Code session, type **`/reviewlens`** and ReviewLens will:
 
 1. Read every commit, every changed line, and the full new version of each changed file, so it can explain how the code works rather than repeat the PR description.
-2. Write an **HTML page** for the review, and open it, laid out like the [superpowers](https://github.com/obra/superpowers) code-reviewer template:
+2. Write an **HTML page** for the review, and open it beside the chat in the Claude desktop app's Browser pane (or your browser), laid out like the [superpowers](https://github.com/obra/superpowers) code-reviewer template:
    - **Ready to merge?** Yes, with fixes, or no, and why, in a sentence or two.
    - **What it does**, in a sentence or two, and **How it works**, a file-by-file walkthrough in reading order.
    - **Strengths:** what's done well, specifically.
@@ -15,7 +15,7 @@ In a Claude Code session, type **`/reviewlens`** and ReviewLens will:
    - **What it reaches:** a small map of what uses the change, what it changes or removes, and what it left behind, with the riskiest part marked. It's drawn by the rules of [diagram-design](https://github.com/cathrynlavery/diagram-design), and skipped when a sentence would do.
    - **Against the linked issue:** when the PR says it closes an issue (`Closes #12`), each of the issue's requirements is marked done, partly done, missing or done wrong, along with what the change does that nobody asked for. This is [Matt Pocock's](https://github.com/mattpocock/skills) spec check, run in a call of its own so a well-built change can't hide that it built the wrong thing.
    - **Your repo's own rules:** the review reads the repository's CONTRIBUTING, CLAUDE.md, AGENTS.md, coding standards, glossary and decision records. It flags a change that breaks one, quoting the rule, and treats decision records as settled. New tests that check how code works, not what it does (mocked internals, call counts), are flagged too. At Assertive it also checks Fowler's code smells, as judgement calls the repo's own rules override.
-   - **Questions for the author**, each tied to a `file:line`: why a design was chosen, what a case should do.
+   - **Questions for the author**, each tied to a `file:line`: why a design was chosen, what a case should do. On your own change (your branch, or a PR you opened) you answer them on the page and they go straight to Claude in the chat. On someone else's PR you can tick the ones to ask there.
    - **Your loose ends** for that repository, and which ones this change seems to finish.
    - **Recommendations** beyond the issues.
    - **Every commit's changes**, with each issue shown on its line.
@@ -27,7 +27,7 @@ Every changed file is reviewed. A change too big for one prompt (about 400 KB of
 
 ## Install
 
-You need Node 22 or newer, [Claude Code](https://claude.com/claude-code) v2.1.271 or newer (older versions can't load the intensity setting), and, for pull requests, the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). There's nothing to `npm install` and no API key: the review runs on your Claude Code login.
+You need Node 22 or newer, [Claude Code](https://claude.com/claude-code) v2.1.271 or newer (older versions can't load the intensity setting), and, for pull requests, the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). There's nothing to `npm install` and no API key: the review runs on your Claude Code login. It runs on macOS, Windows and Linux; on Windows, install Claude Code with its native installer, since ReviewLens can't start the `claude.cmd` an npm install makes.
 
 From GitHub:
 
@@ -66,6 +66,8 @@ Add `--chill`, `--moderate` or `--assertive` to any of these for one review. The
 | Moderate (default) | Every critical and important issue, and minor ones worth the author's time. Up to five questions |
 | Assertive | Every real issue, minor ones included (naming, duplication, missing tests and docs), challenges design choices, up to eight questions |
 
+Another setting, **Where review pages open**, is `pane` (the default) for the desktop app's Browser pane, or `desktop` for your default browser. In the pane, Claude adds a `reviewlens` entry to your project's `.claude/launch.json`, since that's how the pane starts what it shows. Outside the desktop app, pages always open in your browser.
+
 The full name is `/reviewlens:reviewlens`, if another command is also called `reviewlens`. A big change takes a few minutes. Every review is listed, newest first, in `~/.reviewlens/index.html`.
 
 Without Claude Code's chat, the same review runs from a terminal:
@@ -82,10 +84,11 @@ A pull request's page has the buttons a reviewer has on GitHub, under **Approve,
 - **Merge:** create a merge commit, squash, or rebase, and delete the branch if you like
 - **Status:** close or reopen, mark ready for review, or convert to a draft
 - **Follow-up issue:** the issues you tick as a checklist that links back to the PR, also noted as a loose end, for when a PR has to merge for a deadline and the rest can wait
+- **Ask the author:** on someone else's PR, the questions for the author you tick, as one comment with each question on its line when that line changed. The rest are yours to handle.
 
-Each button opens a new tab that shows exactly what will be posted or done. Nothing reaches GitHub until you click the button on that page. Approving and merging are refused once the PR has commits the review didn't see.
+Each button first shows exactly what will be posted or done, with a link back to the review. Nothing reaches GitHub until you click the button on that page. Approving and merging are refused once the PR has commits the review didn't see.
 
-The buttons work through a small server that reviews start on your computer. It listens only on `127.0.0.1` port 47821, every URL holds a secret key from `~/.reviewlens/server-key`, and it stops after a day without use. If a button's page can't be reached, ask Claude to run `/reviewlens serve`, which starts the server and gives you the link to your reviews. Set `REVIEWLENS_PORT` to use another port, or to `off` for plain pages without buttons. Reviews of local changes have no pull request, so their pages have no buttons.
+The buttons work through a small server that reviews start on your computer. It listens only on `127.0.0.1` port 47821, every URL holds a secret key from `~/.reviewlens/server-key`, and it stops after a day without use. If a button's page can't be reached, ask Claude to run `/reviewlens serve`, which starts the server and gives you the link to your reviews. Set `REVIEWLENS_PORT` to use another port, or to `off` for plain pages without buttons. Reviews of local changes have no pull request, so their pages have only the answer boxes for the questions.
 
 You can also do it from the chat. After a review, tell Claude what you want, for example "approve it with a comment about issue 3" or "request changes on 1 and 2". It drafts the text with you, shows exactly what will be posted, and posts only on your yes, as you, through `gh`:
 
@@ -114,7 +117,7 @@ Each run reviews only pull requests that are new or have new commits, so a quiet
 
 | File | What it does |
 | --- | --- |
-| `.claude-plugin/`, `skills/reviewlens/SKILL.md` | The plugin (with its intensity setting), its marketplace entry, and the `/reviewlens` skill, which runs reviews and asks before any action |
+| `.claude-plugin/`, `skills/reviewlens/SKILL.md` | The plugin (with its intensity and browser settings), its marketplace entry, and the `/reviewlens` skill, which runs reviews and asks before any action |
 | `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue`, `note` and `serve` |
 | `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer and ponytail's review checks. Then it hunts the riskiest files for suspected bugs and checks each suspect against the code in a call of its own |
 | `src/actions.js`, `src/notes.js` | Posting a review, merging, changing a PR's status or opening a follow-up issue, and your loose ends |

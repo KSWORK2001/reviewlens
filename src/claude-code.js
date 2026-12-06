@@ -19,7 +19,7 @@ function ask({ model, system, messages, output_config }, bin, run) {
     let out = "", err = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
-    child.on("error", (e) => reject(e.code === "ENOENT" ? new Error("Claude Code isn't installed: `claude` isn't on your PATH.") : e));
+    child.on("error", (e) => reject(e.code === "ENOENT" ? new Error(`Claude Code isn't installed: \`claude\` isn't on your PATH.${process.platform === "win32" ? " On Windows, install it with the native installer: ReviewLens can't start the claude.cmd an npm install makes." : ""}`) : e));
     // EPIPE when claude exits before reading the whole prompt. Kept for "close": a review of part of the prompt
     // isn't the review asked for, even when claude exits 0.
     let unread;

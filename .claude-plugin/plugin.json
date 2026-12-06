@@ -1,7 +1,7 @@
 {
   "name": "reviewlens",
   "description": "Personal review aid: reviews a GitHub pull request, the PRs waiting for your review, or your local changes with Claude, and writes an HTML page with the verdict, how it works, issues with fixes and questions for the author. Approves, requests changes, comments, merges, changes PR status and opens follow-up issues from the page or the chat, only when you confirm, and keeps your loose ends per repo.",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "author": {
     "name": "KSWORK2001"
   },
@@ -12,6 +12,12 @@
       "title": "Review intensity",
       "description": "How hard reviews push: chill (only what matters), moderate, or assertive (every real issue, minor ones too). Type one of the three.",
       "default": "moderate"
+    },
+    "browser": {
+      "type": "string",
+      "title": "Where review pages open",
+      "description": "pane: the Claude desktop app's Browser pane, beside the chat (your browser elsewhere, like the terminal); desktop: always your default browser. Type one of the two.",
+      "default": "pane"
     }
   }
 }

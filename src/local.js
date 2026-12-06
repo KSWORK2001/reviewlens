@@ -4,18 +4,22 @@
 //   node src/local.js main               the same, against another branch, tag or commit
 //   node src/local.js owner/repo#123     review a pull request (also a PR URL, or #123 for this repo's PR)
 //   node src/local.js requested          review every open PR you're asked to review, skipping ones already reviewed
-//     add --chill, --moderate or --assertive (or --intensity <level>) to set how hard the review pushes
+//     add --chill, --moderate or --assertive (or --intensity <level>) to set how hard the review pushes, and
+//     --no-open to not open the page in the browser (Claude shows it in the desktop app's Browser pane instead)
 //   node src/local.js act <review ID> approve|request-changes|comment [--issues 1,3]   your review text on stdin
 //   node src/local.js issue <review ID> --issues 2,4                                   an opening note on stdin
 //   node src/local.js note add [--repo owner/repo]                                     the loose end on stdin
 //   node src/local.js note list [--repo owner/repo]
 //   node src/local.js note done <ID> [<ID>…]                                            deletes them
+//   node src/local.js answers <review ID> [--wait]     your answers to its questions from the page; --wait waits for new ones
 //   node src/local.js serve              start the page server (reviews start it too) and print the link to every review
+//   node src/local.js serve --pane       the same, and keep running, for the desktop app's Browser pane to start
 // Reviews go to ~/.reviewlens (or DATA_DIR): <id>/index.html is each one's dashboard, index.html lists them all.
 // The page server, on 127.0.0.1 port 47821 (or REVIEWLENS_PORT; "off" turns it off), serves them with working buttons.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { text as readStdin } from "node:stream/consumers";
@@ -26,7 +30,7 @@ import { dashboardFiles, indexEntry, renderIndex, reviewMarkdown } from "./rende
 import { ghOctokit } from "./gh.js";
 import { openFollowUpIssue, postReview } from "./actions.js";
 import { addNote, loadNotes, removeNotes } from "./notes.js";
-import { reviewServer } from "./server.js";
+import { answersFile, reviewServer } from "./server.js";
 import { repoContext } from "./search.js";
 
 const DIR = process.env.DATA_DIR ?? join(homedir(), ".reviewlens");
@@ -63,7 +67,9 @@ export function parseArgs(argv) {
   const issues = take("--issues");
   const picks = issues ? issues.split(",").map(Number) : [];
   if (picks.some((n) => !Number.isInteger(n) || n < 1)) throw new Error(`--issues takes issue numbers like 1,3, not "${issues}".`);
-  return { intensity, picks, repo: take("--repo"), rest };
+  const open = !rest.includes("--no-open");
+  if (!open) rest.splice(rest.indexOf("--no-open"), 1);
+  return { intensity, picks, open, repo: take("--repo"), rest };
 }
 
 const loadIndex = () => readFile(INDEX, "utf8").then(JSON.parse, (err) => (err.code === "ENOENT" ? [] : Promise.reject(err)));
@@ -85,7 +91,7 @@ const serverUp = () => fetch(`${SERVER}/ping`, { signal: AbortSignal.timeout(100
 // shortcut: one server per port serves one DATA_DIR; runs with another DATA_DIR need their own REVIEWLENS_PORT.
 async function ensureServer() {
   if (await serverUp()) return true;
-  spawn(process.execPath, [fileURLToPath(import.meta.url), "serve", "--foreground"], { detached: true, stdio: "ignore" }).unref();
+  spawn(process.execPath, [fileURLToPath(import.meta.url), "serve", "--foreground"], { detached: true, stdio: "ignore", windowsHide: true }).unref();
   for (let i = 0; i < 30; i++) {
     await new Promise((resolve) => setTimeout(resolve, 100));
     if (await serverUp()) return true;
@@ -108,7 +114,12 @@ async function serve([mode]) {
   const key = await serverKey();
   if (mode !== "--foreground") {
     if (!(await ensureServer())) return void (process.exitCode = 1);
-    return console.log(`Your reviews, with working buttons: ${SERVER}/${key}/index.html`);
+    console.log(`Your reviews, with working buttons: ${SERVER}/${key}/index.html`);
+    // The Browser pane shows pages only while a process it started runs. The page server itself runs on its own,
+    // so the buttons keep working with the pane closed.
+    // shortcut: the pane's process may not see a REVIEWLENS_PORT set in your shell; put it in launch.json's env if so.
+    if (mode === "--pane") setInterval(() => {}, 1 << 30);
+    return;
   }
   const server = reviewServer({ dir: DIR, key, octokit: ghOctokit() });
   let idle;
@@ -136,19 +147,24 @@ const notesFor = async (repo) => (await loadNotes(DIR)).filter((n) => n.repo ===
 // What the review reads beyond the change: where the rest of the repository mentions it, its standards, and the issues it closes.
 const withContext = async (changes, octokit) => Object.assign(changes, repoContext(changes, join(DIR, "repos")), { linked: await linkedIssues(octokit, changes) });
 
-async function reviewOne(arg, { intensity }) {
+async function reviewOne(arg, { intensity, open }) {
   const pr = parsePullRequest(arg ?? "", () => repoName(process.cwd()));
   const octokit = ghOctokit();
   const changes = pr ? await collectPullRequest(octokit, pr) : collectLocalChanges(process.cwd(), arg);
   if (!changes.files.length) return console.log(`Nothing to review: no changes against \`${changes.base}\`.`);
+  // Your own change (your branch, or a pull request you opened): its page takes answers to its questions for Claude,
+  // where someone else's pull request has you ask them there. Not knowing who you are just means asking.
+  const mine = !pr || changes.author === (() => { try { return gh("api", "user", "--jq", ".login").trim(); } catch { return null; } })();
   console.error(`Reviewing ${changes.files.length} changed files with Claude Code, ${intensity} intensity. A big change takes a few minutes…`);
   await withContext(changes, octokit);
-  const r = await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${changes.owner}/${changes.repo}`) });
+  const r = { ...(await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${changes.owner}/${changes.repo}`) })), mine };
   const id = randomUUID();
   const page = await save(r, id, await pages());
   console.log(reviewMarkdown(r, page));
   console.log(`\nReview ID: ${id}`);
-  if (process.platform === "darwin") execFile("open", [page], () => {}); // best effort: the link is printed either way
+  if (r.mine && r.questions.length && page.startsWith("http")) console.log(`Answers: the page can send the user's answers to its questions. To get them, run: answers ${id} --wait`);
+  const opener = { darwin: "open", win32: "explorer", linux: "xdg-open" }[process.platform];
+  if (opener && open) execFile(opener, [page], () => {}); // best effort: the link is printed either way
 }
 
 // Every open pull request waiting for your review, one at a time; ones already reviewed at their current head are skipped.
@@ -208,6 +224,24 @@ async function issue([id], { picks }) {
   console.log(`Opened: ${await openFollowUpIssue(ghOctokit(), r, { picks, note: await stdin() })}`);
 }
 
+// The answers last sent from a review's page. --wait waits up to a day for the next ones, so Claude, running it in
+// the background, gets them the moment they're sent.
+async function answers([id, wait]) {
+  if (!UUID.test(id ?? "")) throw new Error("Give the review ID printed after the review.");
+  const file = answersFile(DIR, id);
+  const sent = () => stat(file).then((s) => s.mtimeMs, () => 0);
+  if (wait === "--wait") {
+    const before = await sent();
+    for (const end = Date.now() + 24 * 60 * 60 * 1000; (await sent()) === before; ) {
+      if (Date.now() > end) return console.log("No answers came in a day.");
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+  const list = JSON.parse(await readFile(file, "utf8").catch((err) => (err.code === "ENOENT" ? "[]" : Promise.reject(err))));
+  if (!list.length) return console.log("No answers yet.");
+  console.log(list.map((a) => `Q${a.n}. ${a.question} (${a.file}${a.line == null ? "" : `:${a.line}`})\nAnswer: ${a.answer}`).join("\n\n"));
+}
+
 async function note([sub, ...ids], { repo }) {
   if (sub === "add") {
     const n = await addNote(DIR, repo ?? repoName(process.cwd()), await stdin());
@@ -224,11 +258,12 @@ async function note([sub, ...ids], { repo }) {
   throw new Error("Use note add, note list or note done <ID>.");
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+// realpath: Node runs the script by its real path, so a symlinked or junctioned plugin folder still counts as run directly.
+if (fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   try {
     const opts = parseArgs(process.argv.slice(2));
     const [command, ...rest] = opts.rest;
-    const commands = { requested: () => reviewRequested(opts), act: () => act(rest, opts), issue: () => issue(rest, opts), note: () => note(rest, opts), serve: () => serve(rest) };
+    const commands = { requested: () => reviewRequested(opts), act: () => act(rest, opts), issue: () => issue(rest, opts), note: () => note(rest, opts), answers: () => answers(rest), serve: () => serve(rest) };
     await (Object.hasOwn(commands, command ?? "") ? commands[command] : () => reviewOne(command, opts))();
   } catch (err) {
     console.error(`ReviewLens: ${err.stderr?.toString().trim() || err.message}`);

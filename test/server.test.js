@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { reviewChanges } from "../src/review.js";
 import { dashboardFiles, renderIndex } from "../src/render.js";
-import { reviewServer } from "../src/server.js";
+import { answersFile, reviewServer } from "../src/server.js";
 import { loadNotes } from "../src/notes.js";
 
 const SHA = "a".repeat(40);
@@ -14,7 +16,8 @@ const ID = "0b9e4a52-1c3d-4e5f-8a6b-7c8d9e0f1a2b";
 const KEY = "k".repeat(48);
 const issue = (over) => ({ severity: "important", kind: "bug", lines_saved: null, title: "T", file: "src/app.js", start_line: null, line: null, problem: "P.", impact: "I.", fix: "F.", replacement: "", ...over });
 const ai = {
-  summary: "Adds login.", walkthrough: [], assumed_load: "", strengths: [], questions: [], recommendations: [], loose_ends_done: [], commits: [],
+  summary: "Adds login.", walkthrough: [], assumed_load: "", strengths: [], recommendations: [], loose_ends_done: [], commits: [],
+  questions: [{ question: "Why b?", file: "src/app.js", line: 2 }, { question: "Tests?", file: "src/app.js", line: null }],
   issues: [issue({ severity: "critical", title: "XSS", line: 2, replacement: "safe();" }), issue({ title: "Far away", line: 40 })],
   verdict: { ready: "with_fixes", reasoning: "Fix the XSS." },
 };
@@ -78,7 +81,7 @@ test("page server: serves pages behind its key, previews each action, and acts o
 
   const page = await call(port, "GET", `/${KEY}/${ID}/index.html`);
   assert.equal(page.status, 200);
-  assert.match(page.text, new RegExp(`<form class="act__form act__form--wide" method="post" action="${act}" target="_blank">`));
+  assert.match(page.text, new RegExp(`<form class="act__form act__form--wide" method="post" action="${act}">`), "forms stay in the tab: the Browser pane drops a form sent to a new one");
   assert.match(page.text, /form-action http:\/\/127\.0\.0\.1:\d+"><meta name="referrer" content="no-referrer">/);
   assert.match(page.text, /value="draft"[^>]*> Convert it to a draft[\s\S]*value="close"/, "an open, ready PR can go to draft or be closed");
   assert.match(page.text, /href="index\.html#act">Approve, merge or comment</);
@@ -128,11 +131,58 @@ test("page server: serves pages behind its key, previews each action, and acts o
   writeFileSync(join(dir, "loose-ends"), "");
   const unsaved = await confirmed({ id: ID, do: "issue", issues: "2", loose: "yes" });
   assert.match(unsaved.text, /<h1>Done<\/h1>[\s\S]*Opened the follow-up issue, but couldn’t note it as a loose end[\s\S]*note in o\/r that[\s\S]*href="https:\/\/github\.com\/o\/r\/issues\/8"/);
+  assert.match(unsaved.text, new RegExp(`<a href="/${KEY}/${ID}/index.html">Back to the review</a>`));
+
+  // Someone else's pull request: the questions you tick are asked there, each on its line when that line changed.
+  assert.match(page.text, /<form class="ask" method="post" action="[^"]+"><input type="hidden" name="id" value="[^"]+"><input type="hidden" name="do" value="review"><input type="hidden" name="event" value="comment">/);
+  assert.match(page.text, /name="asks" value="2"> Ask this on the pull request/);
+  assert.doesNotMatch(page.text, /name="answer"/, "only your own change's questions are answered for Claude");
+  assert.match((await post({ id: ID, do: "review", event: "comment" })).text, /Tick at least one question to ask/);
+  const askPreview = await post([["id", ID], ["do", "review"], ["event", "comment"], ["asks", "1"], ["asks", "2"]]);
+  assert.match(askPreview.text, /<h3 class="mono">src\/app\.js:2<\/h3><pre class="preview">\*\*Question:\*\* Why b\?/);
+  assert.match(askPreview.text, new RegExp(`To cancel, go back to <a href="/${KEY}/${ID}/index.html">the review</a>`));
+  assert.match((await post({ confirm: tokenIn(askPreview.text) })).text, /Posted your review on #7/);
+  const asked = github.sent.at(-1);
+  assert.deepEqual([asked.event, asked.comments.map((c) => [c.path, c.line, c.body])], ["COMMENT", [["src/app.js", 2, "**Question:** Why b?"]]]);
+  assert.match(asked.body, /^\*\*Questions:\*\*\n- Tests\? · \[`src\/app\.js`\]\(https:\/\/github\.com\/o\/r\/blob\//);
+  assert.match((await post([["id", ID], ["do", "review"], ["event", "comment"], ["asks", "3"]])).text, /This review has no question 3/);
+});
+
+test("your own change: answers typed on its page go to Claude through `answers`, local reviews included", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "reviewlens-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const r = { ...(await reviewChanges(change, { client })), number: null, url: null, mine: true };
+  const server = reviewServer({ dir, key: KEY, octokit: fakeGitHub() });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  writeFileSync(join(dir, `${ID}.json`), JSON.stringify(r));
+  const html = dashboardFiles(r, { act: `http://127.0.0.1:${port}/${KEY}/act`, id: ID })["index.html"];
+  assert.match(html, /<input type="hidden" name="do" value="answers">[\s\S]*<textarea id="answer-0" name="answer"[\s\S]*<textarea id="answer-1" name="answer"[\s\S]*Send answers to Claude/);
+  assert.doesNotMatch(html, /id="act"|name="asks"/, "local changes have nothing to do on GitHub, and you don't ask yourself");
+
+  const post = (fields) => call(port, "POST", `/${KEY}/act`, { body: form(fields) });
+  const answer = (...typed) => post([["id", ID], ["do", "answers"], ...typed.map((a) => ["answer", a])]);
+  assert.match((await answer(" ", "")).text, /Write an answer first/);
+  const sent = await answer("", "No tests yet: next PR.");
+  assert.match(sent.text, new RegExp(`<h1>Sent to Claude</h1>[\\s\\S]*<a href="/${KEY}/${ID}/index.html">Back to the review</a>`));
+  assert.deepEqual(JSON.parse(readFileSync(answersFile(dir, ID), "utf8")), [{ n: 2, question: "Tests?", file: "src/app.js", line: null, answer: "No tests yet: next PR." }]);
+
+  // What Claude runs: the last answers, or (in the background) the next ones the moment they're sent.
+  const cli = (...args) =>
+    new Promise((resolve, reject) =>
+      execFile(process.execPath, [fileURLToPath(new URL("../src/local.js", import.meta.url)), ...args], { env: { ...process.env, DATA_DIR: dir, REVIEWLENS_PORT: "off" } }, (err, out) => (err ? reject(err) : resolve(out)))
+    );
+  assert.equal(await cli("answers", ID), "Q2. Tests? (src/app.js)\nAnswer: No tests yet: next PR.\n");
+  const waiting = cli("answers", ID, "--wait");
+  await new Promise((resolve) => setTimeout(resolve, 1000)); // so it has seen the answers already sent
+  await answer("Because `b` logs in.", "");
+  assert.equal(await waiting, "Q1. Why b? (src/app.js:2)\nAnswer: Because `b` logs in.\n");
 });
 
 test("pages without the page server, and local reviews, have no buttons", async () => {
   const r = await reviewChanges(change, { client });
   assert.doesNotMatch(dashboardFiles(r)["index.html"], /<form|form-action/);
-  assert.doesNotMatch(dashboardFiles({ ...r, number: null }, { act: "http://127.0.0.1:1/k/act", id: ID })["index.html"], /<form/);
+  assert.doesNotMatch(dashboardFiles({ ...r, number: null }, { act: "http://127.0.0.1:1/k/act", id: ID })["index.html"], /<form/, "not known to be yours, like reviews from before answers");
   assert.match(dashboardFiles({ ...r, state: "closed" }, { act: "http://127.0.0.1:1/k/act", id: ID })["index.html"], /value="reopen"/);
 });

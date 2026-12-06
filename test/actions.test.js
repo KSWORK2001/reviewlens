@@ -105,6 +105,7 @@ test("parseArgs: the plugin setting, a one-off override, and a setting that neve
   assert.equal(parseArgs(["--intensity", " Chill"]).intensity, "chill");
   assert.deepEqual(parseArgs(["act", "id", "approve", "--issues", "1,3"]).picks, [1, 3]);
   assert.throws(() => parseArgs(["--issues", "one"]), /issue numbers like 1,3/);
+  assert.deepEqual([parseArgs(["#4", "--no-open"]).open, parseArgs(["#4", "--no-open"]).rest, parseArgs(["#4"]).open], [false, ["#4"], true]);
 });
 
 test("loose ends: noted with the user's words, listed per repo, deleted when done", (t) => {

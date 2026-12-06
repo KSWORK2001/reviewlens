@@ -1,6 +1,8 @@
 // The review as Markdown for the chat, and the dashboard pages. Both follow the layout of the superpowers
 // code-reviewer template (verdict, strengths, issues by severity, recommendations), plus a walkthrough and questions.
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const READY = { yes: "Ready to merge", with_fixes: "Ready to merge, with fixes", no: "Not ready to merge" };
 const READY_ICON = { yes: "✅", with_fixes: "🛠️", no: "🛑" };
@@ -50,7 +52,7 @@ const encPath = (p) => p.split("/").map(encodeURIComponent).join("/");
 // Local reviews (no pull request) link to the file on disk; file URLs can't point at a line.
 const fileUrl = (r, f) =>
   r.root
-    ? `file://${encPath(r.root)}/${encPath(f.file)}`
+    ? pathToFileURL(join(r.root, f.file)).href
     : `https://github.com/${r.owner}/${r.repo}/blob/${r.headSha}/${encPath(f.file)}` +
       (f.line == null ? "" : ranged(f) ? `#L${f.start_line}-L${f.line}` : `#L${f.line}`);
 // How a review names what it reviewed: a pull request, or local changes with no pull request.
@@ -119,26 +121,40 @@ function picked(r, picks) {
   return issues.filter((f) => picks.includes(f.n));
 }
 
-// A GitHub review in the user's words, plus the issues they picked: a line comment (with a one-click suggestion when
-// the fix is local) for each one on a changed line, and a list in the body for the rest.
-// inline: false puts every picked issue in the body (GitHub rejects the review if one comment doesn't map onto the diff).
-export function githubReview(r, { picks = [], body = "", inline = true } = {}) {
+// The questions the user picked to ask, by number (Q1 is 1), checked like picked issues.
+function asked(r, asks) {
+  const missing = asks.filter((n) => !r.questions[n - 1]);
+  if (missing.length) throw new Error(`This review has no question ${missing.join(", ")}: ${r.questions.length ? `its questions are 1 to ${r.questions.length}` : "it asks none"}.`);
+  return asks.length ? r.questions.filter((_, i) => asks.includes(i + 1)) : [];
+}
+
+// A GitHub review in the user's words, plus the issues and questions they picked: a line comment (with a one-click
+// suggestion when an issue's fix is local) for each one on a changed line, and a list in the body for the rest.
+// inline: false puts everything picked in the body (GitHub rejects the review if one comment doesn't map onto the diff).
+export function githubReview(r, { picks = [], asks = [], body = "", inline = true } = {}) {
   const diff = diffLines(r.files);
   const comments = [];
   const rest = [];
+  const onDiff = (f) => inline && f.line != null && diff.get(f.file)?.has(f.line);
   for (const f of picked(r, picks)) {
-    const hunks = diff.get(f.file);
-    if (!inline || f.line == null || !hunks?.has(f.line)) {
+    if (!onDiff(f)) {
       rest.push(f);
       continue;
     }
+    const hunks = diff.get(f.file);
     const range = ranged(f) && hunks.get(f.start_line) === hunks.get(f.line);
     // A suggestion replaces exactly the commented lines, so only offer one-click apply when that's the range Claude meant.
     const suggest = range || f.start_line == null || f.start_line === f.line;
     comments.push({ path: f.file, line: f.line, side: "RIGHT", ...(range && { start_line: f.start_line, start_side: "RIGHT" }), body: commentMd(f, suggest) });
   }
+  const questions = asked(r, asks);
+  for (const q of questions.filter(onDiff)) comments.push({ path: q.file, line: q.line, side: "RIGHT", body: `**Question:** ${prose(q.question)}` });
+  const unplaced = questions.filter((q) => !onDiff(q));
   const out = [body.trim()];
   if (rest.length) out.push(rest.map((f) => `- ${severityMd(f.severity)}: ${issueMd(r, f)}`).join("\n"));
+  if (unplaced.length) out.push(["**Questions:**", ...unplaced.map((q) => `- ${prose(q.question)} · [\`${loc(q)}\`](${fileUrl(r, q)})`)].join("\n"));
+  // GitHub needs text with a comment, and questions asked on their lines leave none.
+  if (questions.length && !out.some(Boolean)) out.push(questions.length > 1 ? "Some questions, on the lines they’re about." : "A question, on the line it’s about.");
   return { body: out.filter(Boolean).join("\n\n"), comments };
 }
 
@@ -327,7 +343,7 @@ function page(r, base, { title, description, current, body }) {
 <body><a class="skip" href="#main">Skip to the content</a>
 <header class="bar"><div class="container bar__in"><a class="mark" href="${base}" aria-label="ReviewLens, back to the review">${EYE}ReviewLens</a>
 <nav class="tabs" aria-label="This review">${tab(base, "Review", "review")}${tab(`${base}/c/all`, "All changes", "all")}</nav>
-<div class="bar__acts">${r.url ? `<a class="bar__link" href="${esc(r.url)}">Open on GitHub</a>` : ""}${r.actions ? `<a class="btn" href="${base}#act">Approve, merge or comment</a>` : ""}</div></div></header>
+<div class="bar__acts">${r.url ? `<a class="bar__link" href="${esc(r.url)}">Open on GitHub</a>` : ""}${r.actions && r.number ? `<a class="btn" href="${base}#act">Approve, merge or comment</a>` : ""}</div></div></header>
 ${body}</body></html>`;
 }
 
@@ -335,6 +351,12 @@ ${body}</body></html>`;
 const record = (f, head) => `<div class="issue__n mono">${f.n}</div><div class="issue__body"><div class="issue__head">${head}</div>
 <dl class="rec"><dt>What’s wrong</dt><dd>${text(f.problem)}</dd><dt>Why it matters</dt><dd>${text(f.impact)}</dd><dt>Fix</dt><dd class="rec__fix">${text(f.fix)}</dd>${f.evidence ? `<dt>Checked</dt><dd>${text(f.evidence)}</dd>` : ""}</dl>
 ${f.replacement ? `<details class="suggest"><summary>Suggested change</summary><pre><code>${esc(f.replacement)}</code></pre></details>` : ""}</div>`;
+
+// What the questions' form does on the page server.
+const REPLY = {
+  answers: { fields: { do: "answers" }, note: "Your answers go straight to Claude in the chat.", button: "Send answers to Claude" },
+  ask: { fields: { do: "review", event: "comment" }, note: "Tick the ones to ask on the pull request: they post as one comment, each on its line when that line changed. The rest are yours to handle.", button: "Preview the questions" },
+};
 
 export function renderOverview(r, base) {
   const issues = numbered(r);
@@ -356,8 +378,19 @@ export function renderOverview(r, base) {
   const walkthrough = r.walkthrough.length
     ? `<h2 class="section-h">How it works</h2><ol class="panel ledger">${r.walkthrough.map((w, i) => `<li class="issue"><div class="issue__n mono">${i + 1}</div><div class="issue__body"><div class="issue__head">${fileAt(w)}</div><p>${text(w.what)}</p></div></li>`).join("")}</ol>`
     : "";
+  // Your own change: answer the questions and send the answers to Claude. Someone else's pull request: tick the ones
+  // to ask there, and the rest are yours to handle.
+  const reply = r.actions && (r.mine ? REPLY.answers : r.number ? REPLY.ask : null);
+  const below = (i) =>
+    reply === REPLY.answers
+      ? `<div class="field"><label for="answer-${i}">Your answer</label><textarea id="answer-${i}" name="answer" rows="2"></textarea></div>`
+      : reply ? `<label><input type="checkbox" name="asks" value="${i + 1}"> Ask this on the pull request</label>` : "";
+  const asked = `<ol class="panel ledger">${r.questions.map((q, i) => `<li class="issue"><div class="issue__n mono">Q${i + 1}</div><div class="issue__body"><div class="issue__head"><h3 class="issue__title">${text(q.question)}</h3>${fileAt(q)}</div>${below(i)}</div></li>`).join("")}</ol>`;
+  const hidden = (fields) => Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join("");
   const questions = r.questions.length
-    ? `<h2 class="section-h" id="questions">Questions for the author</h2><ol class="panel ledger">${r.questions.map((q, i) => `<li class="issue"><div class="issue__n mono">Q${i + 1}</div><div class="issue__body"><div class="issue__head"><h3 class="issue__title">${text(q.question)}</h3>${fileAt(q)}</div></div></li>`).join("")}</ol>`
+    ? `<h2 class="section-h" id="questions">Questions for the author</h2>${
+        reply ? `<p class="ask__note">${reply.note}</p><form class="ask" method="post" action="${esc(r.actions.url)}">${hidden({ id: r.actions.id, ...reply.fields })}${asked}<button class="btn" type="submit">${reply.button}</button></form>` : asked
+      }`
     : "";
   const done = new Map(r.looseEndsDone.map((n) => [n.id, n]));
   const looseEnds = r.looseEnds.length
@@ -413,8 +446,8 @@ export function renderOverview(r, base) {
   const v = r.verdict.ready;
   // The verdict is punched among the three, the way the website's tag marks it; the heading says it in words.
   const punches = Object.keys(READY).map((k) => `<li${k === v ? ' class="is-punched"' : ""}>${READY[k]}</li>`).join("");
-  const stub = r.actions
-    ? `<div class="tag__stub"><h3>Your sign-off</h3><p class="tag__line" aria-hidden="true"></p><a href="#act">Approve, merge or comment</a><p class="tag__fine">Nothing reaches GitHub until you confirm there.</p></div>`
+  const stub = r.actions && r.number
+    ? `<div class="tag__stub"><h3>Your sign-off</h3><p class="tag__line" aria-hidden="true"></p><a href="#act">Approve, merge or comment</a><p class="tag__fine">Nothing reaches GitHub until you confirm.</p></div>`
     : "";
   const tag = `<section class="tag${stub ? " tag--stub" : ""}" aria-labelledby="verdict-h"><div class="tag__eyelet" aria-hidden="true"></div><div class="tag__print">
 <h2 class="visually-hidden" id="verdict-h">Verdict: ${READY[v]}</h2><ul class="punches is-${v}" aria-hidden="true">${punches}</ul><p class="tag__why">${text(r.verdict.reasoning)}</p><dl class="counts">${counts}</dl></div>${stub}</section>`;
@@ -427,7 +460,7 @@ export function renderOverview(r, base) {
 ${tag}
 ${walkthrough}${map ? `<h2 class="section-h" id="impact">What it reaches</h2>${map}` : ""}${spec}<h2 class="section-h">Issues</h2>${groups(own, "") || `<p class="empty">No issues found in the ${r.files.length} files reviewed.</p>`}${behindHtml}
 ${questions}${looseEnds}${notes.length ? `<div class="panel notes${notes.length > 1 ? " notes--two" : ""}">${notes.join("")}</div>` : ""}
-${r.actions ? actionsPanel(r, issues) : ""}</div><aside class="rail" aria-label="About this pull request"><dl class="panel facts">${facts.map(([k, val]) => `<div><dt>${k}</dt><dd>${val}</dd></div>`).join("")}</dl>
+${r.actions && r.number ? actionsPanel(r, issues) : ""}</div><aside class="rail" aria-label="About this pull request"><dl class="panel facts">${facts.map(([k, val]) => `<div><dt>${k}</dt><dd>${val}</dd></div>`).join("")}</dl>
 <section class="panel commits" aria-labelledby="commits-h"><h2 id="commits-h">Commits</h2><ol>${commits}</ol></section></aside></main>`,
   });
 }
@@ -438,12 +471,13 @@ export const EVENT_LABEL = { comment: "Comment", approve: "Approve", "request-ch
 export const METHOD_LABEL = { merge: "Create a merge commit", squash: "Squash and merge", rebase: "Rebase and merge" };
 export const STATUS_LABEL = { close: "Close it", reopen: "Reopen it", ready: "Mark it ready for review", draft: "Convert it to a draft" };
 
-// Forms for what a reviewer does on GitHub. Each opens a new tab on the page server that shows exactly what will
-// happen; nothing reaches GitHub until the user confirms there.
+// Forms for what a reviewer does on GitHub. Each goes to a page on the page server that shows exactly what will
+// happen; nothing reaches GitHub until the user confirms there. They stay in the same tab: the Claude desktop app's
+// Browser pane drops what a form sends when it opens a new tab.
 function actionsPanel(r, issues) {
   const { url, id } = r.actions;
   const form = (what, title, inner, button, wide = false) =>
-    `<form class="act__form${wide ? " act__form--wide" : ""}" method="post" action="${esc(url)}" target="_blank"><input type="hidden" name="id" value="${esc(id)}"><input type="hidden" name="do" value="${what}"><h3>${title}</h3>${inner}<button class="btn" type="submit">${button}</button></form>`;
+    `<form class="act__form${wide ? " act__form--wide" : ""}" method="post" action="${esc(url)}"><input type="hidden" name="id" value="${esc(id)}"><input type="hidden" name="do" value="${what}"><h3>${title}</h3>${inner}<button class="btn" type="submit">${button}</button></form>`;
   const choose = (legend, name, labels) =>
     `<fieldset><legend>${legend}</legend><div class="choices">${Object.entries(labels).map(([value, label], i) => `<label><input type="radio" name="${name}" value="${value}"${i ? "" : " checked"}> ${label}</label>`).join("")}</div></fieldset>`;
   const pick = (legend) =>
@@ -457,16 +491,18 @@ function actionsPanel(r, issues) {
     form("status", "Status", choose("Change it", "status", Object.fromEntries(statuses.map((s) => [s, STATUS_LABEL[s]]))), "Preview the change"),
     issues.length && form("issue", "Follow-up issue", `<p class="act__hint">For issues left for later so this can merge on time.</p>${pick("Issues to follow up")}${write("note", "Opening note (optional)", "act-note")}<label><input type="checkbox" name="loose" value="yes" checked> Also note it as a loose end</label>`, "Preview the issue", true),
   ].filter(Boolean);
-  return `<section class="sign" aria-labelledby="act"><h2 class="section-h" id="act">Act on this pull request</h2><p class="act__note">Each button opens a new tab that shows exactly what will happen. Nothing reaches GitHub until you confirm there.</p><div class="panel act">${forms.join("")}</div></section>`;
+  return `<section class="sign" aria-labelledby="act"><h2 class="section-h" id="act">Act on this pull request</h2><p class="act__note">Each button first shows exactly what will happen. Nothing reaches GitHub until you confirm.</p><div class="panel act">${forms.join("")}</div></section>`;
 }
 
-// The page server's own pages: what an action will do, with the button that does it, and what happened.
-export function actionPage(r, { title, body, act, fields, button }) {
+// The page server's own pages: what an action will do, with the button that does it, and what happened. back is
+// the review's page.
+export function actionPage(r, { title, body, act, fields, button, back }) {
   const hidden = fields ? [...fields].map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("") : "";
+  const review = back ? `<a href="${esc(back)}">the review</a>` : "the review";
   const confirm = button
-    ? `<form class="confirm__go" method="post" action="${esc(act)}">${hidden}<button class="btn btn--go" type="submit">${esc(button)}</button></form><p class="act__note">Nothing has been sent yet. To cancel, close this tab.</p>`
-    : `<p class="act__note">You can close this tab.</p>`;
-  const about = r ? `<p class="byline"><a href="${esc(r.url)}">${esc(repoRef(r))}</a>: ${esc(r.title)}</p>` : "";
+    ? `<form class="confirm__go" method="post" action="${esc(act)}">${hidden}<button class="btn btn--go" type="submit">${esc(button)}</button></form><p class="act__note">Nothing has been sent yet. To cancel, go back to ${review}.</p>`
+    : back ? `<p class="act__note"><a href="${esc(back)}">Back to the review</a></p>` : "";
+  const about = r ? `<p class="byline">${r.url ? `<a href="${esc(r.url)}">${esc(repoRef(r))}</a>` : esc(repoRef(r))}: ${esc(r.title)}</p>` : "";
   return standalone(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(title)}"><style>${CSS}</style></head>
 <body><header class="bar"><div class="container bar__in"><span class="mark">${EYE}ReviewLens</span></div></header>
@@ -547,9 +583,10 @@ const standalone = (html, act) =>
     .replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:${act ? `; form-action ${new URL(act).origin}` : ""}"><meta name="referrer" content="no-referrer">`);
 
 // One review's dashboard, as { file name: HTML }. With act (the page server's address) and the review's id, a pull
-// request's page gets buttons to review, merge, change its status or open a follow-up issue.
+// request's page gets buttons to review, merge, change its status, open a follow-up issue or ask its questions, and a
+// review of the user's own change (r.mine) lets them answer its questions for Claude.
 export function dashboardFiles(r, { act, id } = {}) {
-  const view = act && r.number ? { ...r, actions: { url: act, id } } : r;
+  const view = act && (r.number || r.mine) ? { ...r, actions: { url: act, id } } : r;
   const files = { "index.html": standalone(renderOverview(view, BASE), act), "all.html": standalone(renderCommit(view, BASE, "all"), act) };
   for (const c of r.commits) files[`${c.sha}.html`] = standalone(renderCommit(view, BASE, c.sha), act);
   return files;
