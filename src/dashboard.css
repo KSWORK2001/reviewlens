@@ -163,7 +163,7 @@ a.mark:active { color: var(--color-muted); }
   .tag__stub::before { top: -12px; left: -11px; }
   .tag__stub::after { top: -12px; right: -11px; bottom: auto; left: auto; }
 }
-@media (max-width: 40rem) { .counts dd { font-size: var(--text-title); } .punches .is-punched { font-size: var(--text-lg); } }
+@media (max-width: 40rem) { .counts dd { font-size: var(--text-title); } .punches .is-punched { font-size: var(--text-lg); } .tag__print, .tag__stub { padding-inline: var(--space-md); } }
 
 /* sections: a bold printed head, then a ruled ledger, never a box */
 .section-h { margin: var(--space-2xl) 0 var(--space-md); font-size: var(--text-section); letter-spacing: -0.02em; }
@@ -175,7 +175,7 @@ a.mark:active { color: var(--color-muted); }
 .issue { display: grid; grid-template-columns: 3ch minmax(0, 1fr); gap: var(--space-md); padding: var(--space-lg) 0; }
 .ledger > .issue { border-bottom: var(--rule-hair) solid var(--color-rule); }
 .issue__n { color: var(--color-muted); font-size: var(--text-md); line-height: 1.5; }
-.issue__body { display: grid; gap: var(--space-sm); min-width: 0; }
+.issue__body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); min-width: 0; }
 .issue__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-xs); }
 .issue__title { flex: 1 1 100%; max-width: 56ch; font-size: var(--text-lg); font-weight: 600; letter-spacing: -0.015em; line-height: 1.3; }
 .issue__head .chip { order: 1; }
@@ -287,6 +287,7 @@ a.mark:active { color: var(--color-muted); }
 .sign .btn:hover { background: var(--color-field-ink-2); }
 .sign .btn:active { background: var(--color-field-ink); color: var(--color-field-2); }
 @media (max-width: 52rem) { .act { grid-template-columns: minmax(0, 1fr); } .sign { padding: var(--space-lg); } }
+@media (max-width: 40rem) { .sign, .act__form { padding: var(--space-md); } }
 /* the questions' answer boxes and ask ticks sit on the page, not on the tag stock */
 .ask { display: grid; gap: var(--space-md); }
 .ask__note { max-width: 65ch; margin-bottom: var(--space-md); color: var(--color-muted); font-size: var(--text-body-sm); }
