@@ -78,13 +78,15 @@ npm run review -- owner/repo#123   # or `requested`, or no argument for local ch
 
 ### The band above the chat box
 
-While you work, ReviewLens keeps a row above Claude Code's chat box: your branch and how much it changes, the verdict of this folder's last review (and whether the code changed since), and these buttons:
+While you work, ReviewLens keeps one row above Claude Code's chat box: a checklist for this branch's change, then three buttons. The checklist says whether you've **Ran it** since the last change, whether it's **Reviewed** (or the **Review out of date**, when the code changed since), and what that review left to fix: must fix in red, should fix in yellow, nits in green, or **Ready to merge**. With no change it says **No changes**.
 
-- **Demo**, in the desktop app, when your project's `.claude/launch.json` has a configuration besides `reviewlens`: starts it in the Browser pane beside the chat, so you can try the change yourself or show it to your team. With several configurations there's a button for each.
+- **Run it**, in the desktop app, when your project's `.claude/launch.json` has a configuration besides `reviewlens`: starts it in the Browser pane beside the chat, so you can try the change yourself or show it to your team. With several configurations, Claude starts the one that shows the change.
 - **Review**: `/reviewlens` on this branch and its uncommitted changes.
-- **Requested**: `/reviewlens requested`.
+- **PRs to review**: `/reviewlens requested`.
 
-Claude writes code you didn't type, so look at what it built before anyone else reviews it, the UI most of all. Until you press Demo after the latest change, the band says **Not seen running yet** and Demo is the highlighted button; the next change to the code makes it unseen again. ReviewLens can't tell that you looked, only that you opened it. No launch configuration yet? Ask Claude to add one for your app's dev server.
+The next step is the button drawn at full strength: Run it, then Review, or PRs to review when there's no change. While Claude is working, all three are dim.
+
+Claude writes code you didn't type, so look at what it built before anyone else reviews it, the UI most of all. Until you press Run it after the latest change, the checklist says **○ Ran it**; the next change to the code unticks it again. ReviewLens can't tell that you looked, only that you opened it. No launch configuration yet? Ask Claude to add one for your app's dev server.
 
 The band refreshes after each of Claude's turns, and `[-]` collapses it.
 

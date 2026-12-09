@@ -15,7 +15,7 @@ export type Band = {
   } | null
   // .claude/launch.json's configurations, when the desktop app's Browser pane can start them.
   demos: string[]
-  // Demo was pressed since the code last changed.
+  // Run it was pressed since the code last changed.
   isChecked: boolean
 }
 

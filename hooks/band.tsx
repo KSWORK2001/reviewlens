@@ -1,6 +1,6 @@
-// The ReviewLens band above Claude Code's chat box: this branch's change, its last review, and buttons to see the
-// change running (Demo), review it, and review the pull requests waiting for you.
-import type { EngineInterface, Register } from 'claude-code'
+// The ReviewLens band above Claude Code's chat box: a checklist for this branch's change (seen running, reviewed,
+// what's left to fix, by severity) and buttons to see it running, review it, and review the pull requests waiting for you.
+import type { Color, EngineInterface, Register } from 'claude-code'
 
 import type { Band } from '../types'
 
@@ -8,10 +8,9 @@ import type { Band } from '../types'
 const BAND = { plugin: 'reviewlens', key: 'band' } as const
 // The desktop app's Browser pane: it runs a .claude/launch.json configuration and shows it beside the chat.
 const PREVIEW = 'mcp__Claude_Browser__preview_start'
-const READY = { yes: 'ready to merge', with_fixes: 'ready with fixes', no: 'not ready' }
 const checkedKey = (root: string) => `checked:${root}`
 
-// shortcut: refreshed at session start, after each turn and on Demo, so edits made outside Claude show after the next turn; add a $.clock.every if that's too late.
+// shortcut: refreshed at session start, after each turn and on Run it, so edits made outside Claude show after the next turn; add a $.clock.every if that's too late.
 async function refresh($: EngineInterface): Promise<Band | null> {
   const out = await $.process.run(['node', `${$.plugin.root}/src/local.js`, 'status'])
   if (out.exitCode !== 0) return null
@@ -23,11 +22,14 @@ async function refresh($: EngineInterface): Promise<Band | null> {
   return next
 }
 
-// Straight to the Browser pane, with no model turn; where the app refuses the call, Claude starts it instead.
-async function demo($: EngineInterface, name: string) {
-  const started = await $.tool.call({ tool: PREVIEW, name }).catch(() => undefined)
+// One configuration goes straight to the Browser pane, with no model turn. With several, or where the app refuses
+// the call, Claude starts the one that shows the change.
+async function demo($: EngineInterface, names: string[]) {
+  const [name] = names
+  const started = names.length === 1 ? await $.tool.call({ tool: PREVIEW, name }).catch(() => undefined) : undefined
   if (started === undefined || started.deny !== undefined || started.isError) {
-    await $.prompt.submit({ text: `Start the "${name}" demo from .claude/launch.json in the Browser pane, so I can check the change myself.` })
+    const which = names.length === 1 ? `the "${name}" demo` : 'the demo that shows this change'
+    await $.prompt.submit({ text: `Start ${which} from .claude/launch.json in the Browser pane, so I can check the change myself.` })
   }
   // Seen as of now: the next change to the code makes it unchecked again.
   const now = await refresh($)
@@ -35,6 +37,28 @@ async function demo($: EngineInterface, name: string) {
     await $.store.set(checkedKey(now.root), now.fingerprint)
     await $.state.set(BAND, { ...now, isChecked: true })
   }
+}
+
+// The checklist: a glyph and a few words each, colored when it matters and dim when it's still to do.
+type Item = { key: string; text: string; color?: Color }
+function checklist(b: Band): Item[] {
+  if (b.root === undefined) return []
+  if ((b.files ?? 0) === 0) return [{ key: 'none', text: 'No changes' }]
+  const r = b.review
+  const ran: Item[] = b.demos.length > 0 ? [b.isChecked ? { key: 'ran', text: '✓ Ran it', color: 'success' } : { key: 'ran', text: '○ Ran it' }] : []
+  if (!r) return [...ran, { key: 'reviewed', text: '○ Reviewed' }]
+  if (!r.isCurrent) return [...ran, { key: 'reviewed', text: '↻ Review out of date', color: 'warning' }]
+  // Each severity in its own color: must fix red, should fix yellow, nits green.
+  const { critical, important, minor } = r.issues
+  const counts: Item[] = [
+    critical > 0 && { key: 'critical', text: `${critical} must fix`, color: 'error' as const },
+    important > 0 && { key: 'important', text: `${important} should fix`, color: 'warning' as const },
+    minor > 0 && { key: 'minor', text: `${minor} ${minor === 1 ? 'nit' : 'nits'}`, color: 'success' as const },
+  ].filter(i => i !== false)
+  const verdict: Item[] = critical + important > 0 ? []
+    : r.ready === 'no' ? [{ key: 'verdict', text: 'Not ready to merge', color: 'error' }]
+    : [{ key: 'verdict', text: '✓ Ready to merge', color: 'success' }]
+  return [...ran, { key: 'reviewed', text: '✓ Reviewed', color: 'success' }, ...verdict, ...counts]
 }
 
 const review = ($: EngineInterface, args = '') => $.command.run({ command: 'reviewlens:reviewlens', args })
@@ -61,37 +85,19 @@ export const register: Register = on => {
     // bodyColumns counts terminal cells; a graphical surface draws Buttons wider than their cells.
     const width = e.surface === 'terminal' ? e.props.bodyColumns : undefined
     const hasChange = (b.files ?? 0) > 0
-    const toFix = b.review ? b.review.issues.critical + b.review.issues.important : 0
+    // The next step is drawn at full strength and the rest dim; all of them dim while Claude works.
+    const step = !hasChange ? 'prs' : b.demos.length > 0 && !b.isChecked ? 'run' : !b.review?.isCurrent ? 'review' : undefined
+    const isDim = (s: string) => e.props.isWorking || step !== s
 
     return (
-      <Box flexDirection="row" alignItems="center" gap={2} width={width}>
-        <Text bold>ReviewLens</Text>
-        {b.branch !== undefined && (
-          <Text dimColor>
-            {b.branch} · {hasChange ? `${b.files} ${b.files === 1 ? 'file' : 'files'} +${b.additions} −${b.deletions}` : 'no changes'}
-          </Text>
-        )}
-        {b.review !== null && (
-          <Text dimColor={!b.review.isCurrent}>
-            Review: {READY[b.review.ready]}
-            {toFix > 0 ? `, ${toFix} to fix` : ''}
-            {b.review.isCurrent ? '' : ' (code changed since)'}
-          </Text>
-        )}
-        {hasChange && b.demos.length > 0 && (
-          <Text color={b.isChecked ? 'success' : 'warning'}>{b.isChecked ? '✓ Seen running' : 'Not seen running yet'}</Text>
-        )}
-        <Box flexGrow={1} />
-        {b.demos.map(name => (
-          <Button
-            key={`demo:${name}`}
-            label={b.demos.length === 1 ? 'Demo' : `Demo ${name}`}
-            variant={hasChange && !b.isChecked ? 'primary' : 'secondary'}
-            onPress={() => quiet(demo($, name))}
-          />
+      <Box flexDirection="row" alignItems="center" gap={3} width={width}>
+        {checklist(b).map(i => (
+          <Text key={i.key} color={i.color} dimColor={i.color === undefined} wrap="truncate-end">{i.text}</Text>
         ))}
-        {hasChange && <Button key="review" plain label="Review" onPress={() => quiet(review($))} />}
-        <Button key="requested" plain label="Requested" onPress={() => quiet(review($, 'requested'))} />
+        <Box flexGrow={1} />
+        {b.demos.length > 0 && <Button key="demo" plain dimColor={isDim('run')} label="Run it" onPress={() => quiet(demo($, b.demos))} />}
+        {hasChange && <Button key="review" plain dimColor={isDim('review')} label="Review" onPress={() => quiet(review($))} />}
+        <Button key="requested" plain dimColor={isDim('prs')} label="PRs to review" onPress={() => quiet(review($, 'requested'))} />
       </Box>
     )
   })
