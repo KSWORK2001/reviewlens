@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
-import { collectLocalChanges } from "../src/git.js";
+import { collectLocalChanges, localStatus } from "../src/git.js";
 import { ghOctokit } from "../src/gh.js";
 import { parsePullRequest } from "../src/local.js";
 import { reviewChanges } from "../src/review.js";
@@ -157,4 +159,35 @@ test("local review: only uncommitted changes when there's no remote", (t) => {
   const branch = collectLocalChanges(dir);
   assert.equal(branch.base, "origin/main");
   assert.deepEqual(branch.commits.map((c) => c.message), ["Japanese"]);
+});
+
+test("status: the band's summary, this folder's last review while the code is unchanged, and its demos", (t) => {
+  const dir = temp(t);
+  const data = temp(t);
+  const git = gitIn(dir);
+  git("init", "-q");
+  writeFileSync(join(dir, "a.js"), "one();\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  writeFileSync(join(dir, "a.js"), "uno();\n");
+  writeFileSync(join(dir, "new.js"), "two();\n");
+  mkdirSync(join(dir, ".claude"));
+  writeFileSync(join(dir, ".claude", "launch.json"), JSON.stringify({ configurations: [{ name: "reviewlens" }, { name: "web" }] }));
+  const status = () => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("../src/local.js", import.meta.url)), "status"], { cwd: dir, env: { ...process.env, DATA_DIR: data }, encoding: "utf8" }));
+
+  const s = localStatus(dir);
+  assert.deepEqual({ ...s, fingerprint: undefined }, { root: s.root, branch: s.branch, files: 3, additions: 3, deletions: 1, fingerprint: undefined });
+  // A review records the same fingerprint, so the band can tell it's still current.
+  assert.equal(collectLocalChanges(dir).fingerprint, s.fingerprint);
+  writeFileSync(join(data, "reviews.json"), JSON.stringify([{ root: s.root, fingerprint: s.fingerprint, ready: "no", issues: { critical: 1, important: 0, minor: 0 } }]));
+  assert.deepEqual(status(), { ...s, review: { ready: "no", issues: { critical: 1, important: 0, minor: 0 }, isCurrent: true }, demos: ["web"] });
+
+  // Editing a file git doesn't track yet changes it too.
+  writeFileSync(join(dir, "new.js"), "dos();\n");
+  assert.notEqual(localStatus(dir).fingerprint, s.fingerprint);
+  assert.equal(status().review.isCurrent, false);
+
+  // Outside a repository, only the demos.
+  rmSync(join(dir, ".git"), { recursive: true });
+  assert.deepEqual(status(), { review: null, demos: ["web"] });
 });

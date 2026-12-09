@@ -1,6 +1,7 @@
 // Collects local changes with git, in the same shape as collectPullRequest, so a branch or an uncommitted change
 // can be reviewed before it has a pull request.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
@@ -52,6 +53,7 @@ export function parseDiff(text) {
 }
 
 // New files git doesn't track yet, as diffs against nothing (`git diff` leaves them out).
+// shortcut: one git process per untracked file, so the band slows in a folder with thousands of them; hash them with one `git hash-object --stdin-paths` if that bites.
 function untracked(root) {
   return git(root, "ls-files", "--others", "--exclude-standard", "-z")
     .split("\0")
@@ -90,26 +92,41 @@ export function repoName(cwd) {
 
 const sum = (files, key) => files.reduce((n, f) => n + f[key], 0);
 
-// Everything on this branch that `base` doesn't have, committed or not: by default the remote's default branch
-// (origin/HEAD, else origin/main or origin/master), else the upstream branch, else just the uncommitted changes.
-export function collectLocalChanges(cwd, base) {
+// Everything on this branch that `base` doesn't have, committed or not, as one diff: by default against the remote's
+// default branch (origin/HEAD, else origin/main or origin/master), else the upstream branch, else just the uncommitted changes.
+function branchDiff(cwd, base) {
   const root = git(cwd, "rev-parse", "--show-toplevel").trim();
   if (!resolves(root, "HEAD")) throw new Error("This repository has no commits yet, so there's nothing to compare against.");
   if (base && !resolves(root, base)) throw new Error(`\`${base}\` isn't a branch, tag or commit in this repository.`);
   base ||= ["origin/HEAD", "origin/main", "origin/master", "@{upstream}"].find((ref) => resolves(root, ref)) ?? "HEAD";
-  const baseName = base === "HEAD" ? base : git(root, "rev-parse", "--abbrev-ref", base).trim() || base;
   const mergeBase = git(root, "merge-base", "HEAD", base).trim();
-  const headSha = git(root, "rev-parse", "HEAD").trim();
+  const extra = untracked(root);
   const branch = git(root, "rev-parse", "--abbrev-ref", "HEAD").trim();
+  return { root, base, mergeBase, branch, extra, text: git(root, "diff", ...DIFF, mergeBase) + extra };
+}
+
+// Names the exact change a diff holds, so a review can tell whether the code changed since.
+const fingerprint = (text) => createHash("sha1").update(text).digest("hex");
+
+// This branch's change in brief, for the band above Claude Code's chat box.
+export function localStatus(cwd) {
+  const { root, branch, text } = branchDiff(cwd);
+  const files = parseDiff(text);
+  return { root, branch, files: files.length, additions: sum(files, "additions"), deletions: sum(files, "deletions"), fingerprint: fingerprint(text) };
+}
+
+export function collectLocalChanges(cwd, wanted) {
+  const { root, base, mergeBase, branch, extra, text } = branchDiff(cwd, wanted);
+  const baseName = base === "HEAD" ? base : git(root, "rev-parse", "--abbrev-ref", base).trim() || base;
+  const headSha = git(root, "rev-parse", "HEAD").trim();
   let author = "you";
   try {
     author = git(root, "config", "user.name").trim() || author;
   } catch {
     // no user.name set
   }
-  const extra = untracked(root);
 
-  const files = parseDiff(git(root, "diff", ...DIFF, mergeBase) + extra);
+  const files = parseDiff(text);
   const commits = git(root, "log", "--reverse", "--format=%H%x00%an%x00%aI%x00%B%x1e", `${mergeBase}..HEAD`)
     .split("\x1e")
     .filter((s) => s.trim())
@@ -161,6 +178,7 @@ export function collectLocalChanges(cwd, base) {
     base: baseName,
     head: pending.length ? `${branch} (with uncommitted changes)` : branch,
     headSha,
+    fingerprint: fingerprint(text),
     additions: sum(files, "additions"),
     deletions: sum(files, "deletions"),
     files,

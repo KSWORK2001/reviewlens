@@ -604,6 +604,9 @@ export const indexEntry = (r, id) => ({
   issues: Object.fromEntries(SEVERITIES.map((s) => [s, r.issues.filter((f) => f.severity === s).length])),
   questions: r.questions.length,
   createdAt: r.createdAt,
+  // A local change's, so the band above the chat box finds this folder's last review and sees if it's still current.
+  root: r.root,
+  fingerprint: r.fingerprint,
 });
 
 // Every saved review, newest first, each linking to its dashboard folder.

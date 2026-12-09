@@ -76,6 +76,18 @@ Without Claude Code's chat, the same review runs from a terminal:
 npm run review -- owner/repo#123   # or `requested`, or no argument for local changes
 ```
 
+### The band above the chat box
+
+While you work, ReviewLens keeps a row above Claude Code's chat box: your branch and how much it changes, the verdict of this folder's last review (and whether the code changed since), and these buttons:
+
+- **Demo**, in the desktop app, when your project's `.claude/launch.json` has a configuration besides `reviewlens`: starts it in the Browser pane beside the chat, so you can try the change yourself or show it to your team. With several configurations there's a button for each.
+- **Review**: `/reviewlens` on this branch and its uncommitted changes.
+- **Requested**: `/reviewlens requested`.
+
+Claude writes code you didn't type, so look at what it built before anyone else reviews it, the UI most of all. Until you press Demo after the latest change, the band says **Not seen running yet** and Demo is the highlighted button; the next change to the code makes it unseen again. ReviewLens can't tell that you looked, only that you opened it. No launch configuration yet? Ask Claude to add one for your app's dev server.
+
+The band refreshes after each of Claude's turns, and `[-]` collapses it.
+
 ### Acting on a pull request
 
 A pull request's page has the buttons a reviewer has on GitHub, under **Approve, merge or comment**:
@@ -119,7 +131,8 @@ Each run reviews only pull requests that are new or have new commits, so a quiet
 | File | What it does |
 | --- | --- |
 | `.claude-plugin/`, `skills/reviewlens/SKILL.md` | The plugin (with its intensity and browser settings), its marketplace entry, and the `/reviewlens` skill, which runs reviews and asks before any action |
-| `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue`, `note`, `answers` and `serve` |
+| `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue`, `note`, `answers`, `serve`, and `status` for the band |
+| `hooks/band.tsx`, `types/index.d.ts` | The band above the chat box: runs `status` after each turn, and starts a demo in the Browser pane |
 | `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer and ponytail's review checks. Then it hunts the riskiest files for suspected bugs and checks each suspect against the code in a call of its own |
 | `src/actions.js`, `src/notes.js` | Posting a review, merging, changing a PR's status or opening a follow-up issue, and your loose ends |
 | `src/server.js` | The page server: serves the pages, previews what a button will do, and does it when you confirm |
@@ -153,6 +166,7 @@ https://reviewlens-beta-seven.vercel.app, from `site/`: plain HTML and CSS, made
 ```bash
 npm test
 claude plugin validate .
+claude plugin test .   # the band
 ```
 
 To measure a prompt change on a real pull request, review it at a fixed commit (in a clone, `node src/local.js <base>`), then score the saved review against the findings you know it should make:

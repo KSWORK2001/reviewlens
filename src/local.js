@@ -14,6 +14,8 @@
 //   node src/local.js answers <review ID> [--wait]     your answers to its questions from the page; --wait waits for new ones
 //   node src/local.js serve              start the page server (reviews start it too) and print the link to every review
 //   node src/local.js serve --pane       the same, and keep running, for the desktop app's Browser pane to start
+//   node src/local.js status             JSON for the band above Claude Code's chat box: this branch's change, its last
+//                                        review, and the demos in .claude/launch.json
 // Reviews go to ~/.reviewlens (or DATA_DIR): <id>/index.html is each one's dashboard, index.html lists them all.
 // The page server, on 127.0.0.1 port 47821 (or REVIEWLENS_PORT; "off" turns it off), serves them with working buttons.
 import { execFile, execFileSync, spawn } from "node:child_process";
@@ -25,7 +27,7 @@ import { join } from "node:path";
 import { text as readStdin } from "node:stream/consumers";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { collectPullRequest, INTENSITIES, linkedIssues, reviewChanges } from "./review.js";
-import { collectLocalChanges, repoName } from "./git.js";
+import { collectLocalChanges, localStatus, repoName } from "./git.js";
 import { dashboardFiles, indexEntry, renderIndex, reviewMarkdown } from "./render.js";
 import { ghOctokit } from "./gh.js";
 import { openFollowUpIssue, postReview } from "./actions.js";
@@ -158,7 +160,7 @@ async function reviewOne(arg, { intensity, open }) {
   const mine = !pr || changes.author === (() => { try { return gh("api", "user", "--jq", ".login").trim(); } catch { return null; } })();
   console.error(`Reviewing ${changes.files.length} changed files with Claude Code, ${intensity} intensity. A big change takes a few minutes…`);
   await withContext(changes, octokit);
-  const r = { ...(await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${changes.owner}/${changes.repo}`) })), mine };
+  const r = { ...(await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${changes.owner}/${changes.repo}`) })), mine, root: changes.root, fingerprint: changes.fingerprint };
   const id = randomUUID();
   const page = await save(r, id, await pages());
   console.log(reviewMarkdown(r, page));
@@ -263,12 +265,27 @@ async function note([sub, ...ids], { repo }) {
   throw new Error("Use note add, note list or note done <ID>.");
 }
 
+// What the band above Claude Code's chat box shows. Outside a repository, only the demos.
+async function status() {
+  let change = null;
+  try {
+    change = localStatus(process.cwd());
+  } catch {
+    // not a repository, or one with no commits
+  }
+  const last = change && (await loadIndex()).find((e) => e.root === change.root);
+  const launch = await readFile(join(process.cwd(), ".claude", "launch.json"), "utf8").then(JSON.parse, () => null);
+  const demos = (Array.isArray(launch?.configurations) ? launch.configurations : []).map((c) => c?.name).filter((n) => typeof n === "string" && n && n !== "reviewlens");
+  const review = last ? { ready: last.ready, issues: last.issues, isCurrent: last.fingerprint === change.fingerprint } : null;
+  console.log(JSON.stringify({ ...change, review, demos }));
+}
+
 // realpath: Node runs the script by its real path, so a symlinked or junctioned plugin folder still counts as run directly.
 if (fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   try {
     const opts = parseArgs(process.argv.slice(2));
     const [command, ...rest] = opts.rest;
-    const commands = { requested: () => reviewRequested(opts), act: () => act(rest, opts), issue: () => issue(rest, opts), note: () => note(rest, opts), answers: () => answers(rest), serve: () => serve(rest) };
+    const commands = { requested: () => reviewRequested(opts), act: () => act(rest, opts), issue: () => issue(rest, opts), note: () => note(rest, opts), answers: () => answers(rest), serve: () => serve(rest), status };
     await (Object.hasOwn(commands, command ?? "") ? commands[command] : () => reviewOne(command, opts))();
   } catch (err) {
     console.error(`ReviewLens: ${err.stderr?.toString().trim() || err.message}`);
