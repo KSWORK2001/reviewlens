@@ -159,7 +159,7 @@ ReviewLens used to be a GitHub App that answered `/review` comments and posted i
 
 ## Website
 
-https://reviewlens-beta-seven.vercel.app, from `site/`: plain HTML and CSS, made with [impeccable](https://github.com/pbakaus/impeccable). Its product shots are the real dashboard rendered from a made-up review. To publish a change: `cd site && npx vercel deploy --prod` (link it first with `npx vercel link --project reviewlens`).
+https://reviewlens-beta-seven.vercel.app, from `site/`: plain HTML and CSS, made with [impeccable](https://github.com/pbakaus/impeccable). Its product shots are the real dashboard rendered from a made-up review. It publishes itself: every push to `main` deploys it, because the Vercel project `reviewlens` has its Root Directory set to `site`. Without that setting Vercel publishes the whole repo and the home page is a 404. To publish by hand, run `npx vercel deploy --prod` from the repo root, not from `site/` (link it first with `npx vercel link --project reviewlens`).
 
 ## Development
 
