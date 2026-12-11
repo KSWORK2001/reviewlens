@@ -78,15 +78,14 @@ npm run review -- owner/repo#123   # or `requested`, or no argument for local ch
 
 ### The band above the chat box
 
-While you work, ReviewLens keeps one row above Claude Code's chat box: a checklist for this branch's change, then three buttons. The checklist says whether you've **Ran it** since the last change, whether it's **Reviewed** (or the **Review out of date**, when the code changed since), and what that review left to fix: must fix in red, should fix in yellow, nits in green, or **Ready to merge**. With no change it says **No changes**.
+While you work, ReviewLens keeps one row above Claude Code's chat box: a checklist for this branch's change on the left, and on the right the lines it changes and a **PRs to review** button (`/reviewlens requested`). With no change the checklist says **No changes**.
 
-- **Run it**, in the desktop app, when your project's `.claude/launch.json` has a configuration besides `reviewlens`: starts it in the Browser pane beside the chat, so you can try the change yourself or show it to your team. With several configurations, Claude starts the one that shows the change.
-- **Review**: `/reviewlens` on this branch and its uncommitted changes.
-- **PRs to review**: `/reviewlens requested`.
+- **○ Run it**, in the desktop app, when your project's `.claude/launch.json` has a configuration besides `reviewlens`: a button that starts it in the Browser pane beside the chat, so you can try the change yourself or show it to your team. With several configurations, Claude starts the one that shows the change. Once you've run it since the last change it reads **✓ Ran it**, and still runs it again.
+- **○ Review**: a button that runs `/reviewlens` on this branch and its uncommitted changes. When the code changed since the last review it's **↻ Review again**. Once the review matches the code it reads **✓ Reviewed**, followed by what it left to fix: must fix in red, should fix in yellow, nits in green, or **Ready to merge**.
 
-The next step is the button drawn at full strength: Run it, then Review, or PRs to review when there's no change. While Claude is working, all three are dim.
+The next step is drawn at full strength: Run it, then Review, or PRs to review when there's no change. While Claude is working, everything is dim.
 
-Claude writes code you didn't type, so look at what it built before anyone else reviews it, the UI most of all. Until you press Run it after the latest change, the checklist says **○ Ran it**; the next change to the code unticks it again. ReviewLens can't tell that you looked, only that you opened it. No launch configuration yet? Ask Claude to add one for your app's dev server.
+Claude writes code you didn't type, so look at what it built before anyone else reviews it, the UI most of all. The next change to the code unticks **Ran it** again. ReviewLens can't tell that you looked, only that you opened it. No launch configuration yet? Ask Claude to add one for your app's dev server.
 
 The band refreshes after each of Claude's turns, and `[-]` collapses it.
 

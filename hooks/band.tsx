@@ -1,5 +1,6 @@
-// The ReviewLens band above Claude Code's chat box: a checklist for this branch's change (seen running, reviewed,
-// what's left to fix, by severity) and buttons to see it running, review it, and review the pull requests waiting for you.
+// The ReviewLens band above Claude Code's chat box: a checklist for this branch's change whose open steps are the
+// buttons (run it, review it), what the review left to fix by severity, the lines it changes, and the pull requests
+// waiting for your review.
 import type { Color, EngineInterface, Register } from 'claude-code'
 
 import type { Band } from '../types'
@@ -39,15 +40,18 @@ async function demo($: EngineInterface, names: string[]) {
   }
 }
 
-// The checklist: a glyph and a few words each, colored when it matters and dim when it's still to do.
-type Item = { key: string; text: string; color?: Color }
+// The checklist: a glyph and a few words each, colored when it matters. A step you can take is a button (`step`):
+// running it, any time, and reviewing it, until there's a review of the code as it is.
+type Item = { key: string; text: string; color?: Color; step?: 'run' | 'review' }
 function checklist(b: Band): Item[] {
   if (b.root === undefined) return []
-  if ((b.files ?? 0) === 0) return [{ key: 'none', text: 'No changes' }]
+  const run: Item[] = b.demos.length === 0 ? []
+    : (b.files ?? 0) === 0 ? [{ key: 'demo', text: 'Run it', step: 'run' }]
+    : [b.isChecked ? { key: 'demo', text: '✓ Ran it', color: 'success', step: 'run' } : { key: 'demo', text: '○ Run it', step: 'run' }]
+  if ((b.files ?? 0) === 0) return [{ key: 'none', text: 'No changes' }, ...run]
   const r = b.review
-  const ran: Item[] = b.demos.length > 0 ? [b.isChecked ? { key: 'ran', text: '✓ Ran it', color: 'success' } : { key: 'ran', text: '○ Ran it' }] : []
-  if (!r) return [...ran, { key: 'reviewed', text: '○ Reviewed' }]
-  if (!r.isCurrent) return [...ran, { key: 'reviewed', text: '↻ Review out of date', color: 'warning' }]
+  if (!r) return [...run, { key: 'review', text: '○ Review', step: 'review' }]
+  if (!r.isCurrent) return [...run, { key: 'review', text: '↻ Review again', color: 'warning', step: 'review' }]
   // Each severity in its own color: must fix red, should fix yellow, nits green.
   const { critical, important, minor } = r.issues
   const counts: Item[] = [
@@ -58,9 +62,10 @@ function checklist(b: Band): Item[] {
   const verdict: Item[] = critical + important > 0 ? []
     : r.ready === 'no' ? [{ key: 'verdict', text: 'Not ready to merge', color: 'error' }]
     : [{ key: 'verdict', text: '✓ Ready to merge', color: 'success' }]
-  return [...ran, { key: 'reviewed', text: '✓ Reviewed', color: 'success' }, ...verdict, ...counts]
+  return [...run, { key: 'reviewed', text: '✓ Reviewed', color: 'success' }, ...verdict, ...counts]
 }
 
+const n = (x = 0) => String(x).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 const review = ($: EngineInterface, args = '') => $.command.run({ command: 'reviewlens:reviewlens', args })
 const quiet = (work: Promise<unknown>) => void work.catch(() => undefined) // the band just stays as it was
 
@@ -89,14 +94,25 @@ export const register: Register = on => {
     const step = !hasChange ? 'prs' : b.demos.length > 0 && !b.isChecked ? 'run' : !b.review?.isCurrent ? 'review' : undefined
     const isDim = (s: string) => e.props.isWorking || step !== s
 
+    const press = { run: () => quiet(demo($, b.demos)), review: () => quiet(review($)) }
+
     return (
       <Box flexDirection="row" alignItems="center" gap={3} width={width}>
-        {checklist(b).map(i => (
-          <Text key={i.key} color={i.color} dimColor={i.color === undefined} wrap="truncate-end">{i.text}</Text>
-        ))}
+        {checklist(b).map(i =>
+          i.step === undefined ? (
+            <Text key={i.key} color={i.color} dimColor={i.color === undefined} wrap="truncate-end">{i.text}</Text>
+          ) : (
+            <Button key={i.key} plain dimColor={isDim(i.step)} onPress={press[i.step]}>
+              <Text color={i.color}>{i.text}</Text>
+            </Button>
+          ),
+        )}
         <Box flexGrow={1} />
-        {b.demos.length > 0 && <Button key="demo" plain dimColor={isDim('run')} label="Run it" onPress={() => quiet(demo($, b.demos))} />}
-        {hasChange && <Button key="review" plain dimColor={isDim('review')} label="Review" onPress={() => quiet(review($))} />}
+        {hasChange && (
+          <Text tabular>
+            <Text color="success">+{n(b.additions)}</Text> <Text color="error">−{n(b.deletions)}</Text>
+          </Text>
+        )}
         <Button key="requested" plain dimColor={isDim('prs')} label="PRs to review" onPress={() => quiet(review($, 'requested'))} />
       </Box>
     )

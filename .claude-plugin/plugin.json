@@ -1,7 +1,7 @@
 {
   "name": "reviewlens",
   "description": "Personal review aid: reviews a GitHub pull request, the PRs waiting for your review, or your local changes with Claude, and writes an HTML page with the verdict, how it works, issues with fixes and questions for the author. Approves, requests changes, comments, merges, changes PR status and opens follow-up issues from the page or the chat, only when you confirm, and keeps your loose ends per repo.",
-  "version": "2.5.1",
+  "version": "2.5.2",
   "author": {
     "name": "KSWORK2001"
   },

@@ -39,6 +39,11 @@ async function lit(ui: { findAll: (q: { type: string }) => Promise<{ key: string
   return (await ui.findAll({ type: 'Button' })).filter(b => !b.props.dimColor).map(b => b.key)
 }
 
+// The checklist as read left to right, the line counts left out.
+async function shown(ui: { findAll: (q: { type: string }) => Promise<{ text: string }[]> }) {
+  return (await ui.findAll({ type: 'Text' })).map(t => t.text).filter(t => !/^[+−]/.test(t))
+}
+
 test('the checklist shows what is left, and Run it starts the launch configuration in the Browser pane', async ($, on) => {
   world(on, [PREVIEW])
   const started: unknown[] = []
@@ -50,7 +55,9 @@ test('the checklist shows what is left, and Run it starts the launch configurati
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.findAll({ type: 'Text' })).map(t => t.text)).toEqual(['○ Ran it', '✓ Reviewed', '1 should fix', '2 nits'])
+    expect(await shown(ui)).toEqual(['○ Run it', '✓ Reviewed', '1 should fix', '2 nits'])
+    expect((await ui.findAll({ type: 'Text', text: /[+−]/ })).map(t => [t.text, t.props.color])).toEqual([['+10 −3', undefined], ['+10', 'success'], ['−3', 'error']])
+    expect(await ui.find({ key: 'review' })).toBeUndefined()
     expect(await lit(ui)).toEqual(['demo'])
     await ui.unmount()
   }
@@ -85,7 +92,7 @@ test('where the app refuses the call, or there are several demos, Run it asks Cl
   await ui.unmount()
 })
 
-test('without the Browser pane there is no Run it, and an out-of-date review makes Review the next step', async ($, on) => {
+test('without the Browser pane there is no Run it, and an out-of-date review makes Review again the next step', async ($, on) => {
   world(on, [], { ...STATUS, review: { ...STATUS.review, isCurrent: false } })
   const ran: string[] = []
   on('command.run', (_, e) => {
@@ -96,7 +103,7 @@ test('without the Browser pane there is no Run it, and an out-of-date review mak
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect(await ui.find({ key: 'demo' })).toBeUndefined()
-  expect((await ui.findAll({ type: 'Text' })).map(t => t.text)).toEqual(['↻ Review out of date'])
+  expect(await shown(ui)).toEqual(['↻ Review again'])
   expect(await lit(ui)).toEqual(['review'])
   await ui.press({ key: 'review' })
   await ui.press({ key: 'requested' })
@@ -111,6 +118,7 @@ test('with no changes the band offers only the pull requests waiting for you, an
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: 'No changes' })).toBeDefined()
   expect(await ui.find({ key: 'review' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /[+−]/ })).toBeUndefined()
   expect(await lit(ui)).toEqual(['requested'])
   await ui.unmount()
 
@@ -123,7 +131,7 @@ test('must fix is red, should fix yellow and nits green', async ($, on) => {
   world(on, [], { ...STATUS, review: { ready: 'no', issues: { critical: 1, important: 2, minor: 1 }, isCurrent: true } })
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  const colors = async () => Object.fromEntries((await ui.findAll({ type: 'Text' })).map(t => [t.text, t.props.color]))
+  const colors = async () => Object.fromEntries((await ui.findAll({ type: 'Text', text: /fix|nit|Reviewed/ })).map(t => [t.text, t.props.color]))
   expect(await colors()).toEqual({ '✓ Reviewed': 'success', '1 must fix': 'error', '2 should fix': 'warning', '1 nit': 'success' })
   await ui.unmount()
 })
@@ -132,6 +140,22 @@ test('a review with only nits says ready to merge', async ($, on) => {
   world(on, [], { ...STATUS, review: { ready: 'yes', issues: { critical: 0, important: 0, minor: 3 }, isCurrent: true } })
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await ui.findAll({ type: 'Text' })).map(t => t.text)).toEqual(['✓ Reviewed', '✓ Ready to merge', '3 nits'])
+  expect(await shown(ui)).toEqual(['✓ Reviewed', '✓ Ready to merge', '3 nits'])
+  await ui.unmount()
+})
+
+test('an unreviewed change has a Review step to press, which reviews it', async ($, on) => {
+  world(on, [], { ...STATUS, review: null })
+  const ran: string[] = []
+  on('command.run', (_, e) => {
+    ran.push(`${e.command} ${e.args ?? ''}`.trim())
+    return { text: '' }
+  })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await shown(ui)).toEqual(['○ Review'])
+  expect(await lit(ui)).toEqual(['review'])
+  await ui.press({ key: 'review' })
+  expect(ran).toEqual(['reviewlens:reviewlens'])
   await ui.unmount()
 })
