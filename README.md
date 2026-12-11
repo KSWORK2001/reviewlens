@@ -82,12 +82,22 @@ While you work, ReviewLens keeps one row above Claude Code's chat box: a checkli
 
 - **○ Run it**, in the desktop app, when your project's `.claude/launch.json` has a configuration besides `reviewlens`: a button that starts it in the Browser pane beside the chat, so you can try the change yourself or show it to your team. With several configurations, Claude starts the one that shows the change. Once you've run it since the last change it reads **✓ Ran it**, and still runs it again.
 - **○ Review**: a button that runs `/reviewlens` on this branch and its uncommitted changes. When the code changed since the last review it's **↻ Review again**. Once the review matches the code it reads **✓ Reviewed**, followed by what it left to fix: must fix in red, should fix in yellow, nits in green, or **Ready to merge**.
+- **Demo**, after the checklist and there even with no change: a button that gets a demo of what the repository shipped ready, as an artifact in the chat (see [Demo of what shipped](#demo-of-what-shipped)).
 
 The next step is drawn at full strength: Run it, then Review, or PRs to review when there's no change. While Claude is working, everything is dim.
 
 Claude writes code you didn't type, so look at what it built before anyone else reviews it, the UI most of all. The next change to the code unticks **Ran it** again. ReviewLens can't tell that you looked, only that you opened it. No launch configuration yet? Ask Claude to add one for your app's dev server.
 
 The band refreshes after each of Claude's turns, and `[-]` collapses it.
+
+### Demo of what shipped
+
+`/reviewlens demo`, or **Demo** in the band, gets a demo ready for whoever shows your team or users what this folder's repository shipped lately. Claude asks two things:
+
+- **How far back**: since the last release, the last 7 or 30 days, or a number of days or a date you type.
+- **How detailed**: quick (3 talking points, about 5 minutes), standard (5, about 10 minutes) or a deep dive (8, about 20 minutes).
+
+ReviewLens reads that window's merged pull requests, commits on the default branch and release notes from GitHub, and Claude, with no tools as in a review, writes the **talking points** (what changed and why it matters, each with the PRs or releases it came from), a **demo path** (the steps to follow live, each with a line to say) and what shipped behind the scenes. It appears in the chat as an artifact. The demo path is only as good as the pull requests' descriptions: where they don't say where something is in the app, it says what to look for instead of guessing. It reads the first 100 commits, merged pull requests and releases of the window.
 
 ### Acting on a pull request
 
@@ -132,8 +142,9 @@ Each run reviews only pull requests that are new or have new commits, so a quiet
 | File | What it does |
 | --- | --- |
 | `.claude-plugin/`, `skills/reviewlens/SKILL.md` | The plugin (with its intensity and browser settings), its marketplace entry, and the `/reviewlens` skill, which runs reviews and asks before any action |
-| `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue`, `note`, `answers`, `serve`, and `status` for the band |
-| `hooks/band.tsx`, `types/index.d.ts` | The band above the chat box: runs `status` after each turn, and starts a demo in the Browser pane |
+| `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue`, `note`, `answers`, `serve`, `demo`, and `status` for the band |
+| `src/demo.js` | The demo: what a repository shipped in a window of time, read through `gh api`, and the talking points and demo path Claude writes from it |
+| `hooks/band.tsx`, `types/index.d.ts` | The band above the chat box: runs `status` after each turn, starts your app in the Browser pane, and asks for reviews and demos |
 | `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer and ponytail's review checks. Then it hunts the riskiest files for suspected bugs and checks each suspect against the code in a call of its own |
 | `src/actions.js`, `src/notes.js` | Posting a review, merging, changing a PR's status or opening a follow-up issue, and your loose ends |
 | `src/server.js` | The page server: serves the pages, previews what a button will do, and does it when you confirm |

@@ -1,6 +1,6 @@
 // The ReviewLens band above Claude Code's chat box: a checklist for this branch's change whose open steps are the
-// buttons (run it, review it), what the review left to fix by severity, the lines it changes, and the pull requests
-// waiting for your review.
+// buttons (run it, review it), what the review left to fix by severity, a Demo of what the repository shipped lately,
+// the lines the change touches, and the pull requests waiting for your review.
 import type { Color, EngineInterface, Register } from 'claude-code'
 
 import type { Band } from '../types'
@@ -46,8 +46,8 @@ type Item = { key: string; text: string; color?: Color; step?: 'run' | 'review' 
 function checklist(b: Band): Item[] {
   if (b.root === undefined) return []
   const run: Item[] = b.demos.length === 0 ? []
-    : (b.files ?? 0) === 0 ? [{ key: 'demo', text: 'Run it', step: 'run' }]
-    : [b.isChecked ? { key: 'demo', text: '✓ Ran it', color: 'success', step: 'run' } : { key: 'demo', text: '○ Run it', step: 'run' }]
+    : (b.files ?? 0) === 0 ? [{ key: 'run', text: 'Run it', step: 'run' }]
+    : [b.isChecked ? { key: 'run', text: '✓ Ran it', color: 'success', step: 'run' } : { key: 'run', text: '○ Run it', step: 'run' }]
   if ((b.files ?? 0) === 0) return [{ key: 'none', text: 'No changes' }, ...run]
   const r = b.review
   if (!r) return [...run, { key: 'review', text: '○ Review', step: 'review' }]
@@ -107,6 +107,7 @@ export const register: Register = on => {
             </Button>
           ),
         )}
+        {b.root !== undefined && <Button key="demo" plain dimColor label="Demo" onPress={() => quiet(review($, 'demo'))} />}
         <Box flexGrow={1} />
         {hasChange && (
           <Text tabular>

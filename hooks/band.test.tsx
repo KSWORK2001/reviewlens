@@ -58,12 +58,12 @@ test('the checklist shows what is left, and Run it starts the launch configurati
     expect(await shown(ui)).toEqual(['○ Run it', '✓ Reviewed', '1 should fix', '2 nits'])
     expect((await ui.findAll({ type: 'Text', text: /[+−]/ })).map(t => [t.text, t.props.color])).toEqual([['+10 −3', undefined], ['+10', 'success'], ['−3', 'error']])
     expect(await ui.find({ key: 'review' })).toBeUndefined()
-    expect(await lit(ui)).toEqual(['demo'])
+    expect(await lit(ui)).toEqual(['run'])
     await ui.unmount()
   }
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  await ui.press({ key: 'demo' })
+  await ui.press({ key: 'run' })
   expect(started).toEqual([expect.objectContaining({ tool: PREVIEW, name: 'web' })])
   expect(await ui.find({ type: 'Text', text: '✓ Ran it' })).toBeDefined()
   expect(await lit(ui)).toEqual([])
@@ -86,7 +86,7 @@ test('where the app refuses the call, or there are several demos, Run it asks Cl
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.findAll({ type: 'Button', text: /Run/ })).toHaveLength(1)
-  await ui.press({ key: 'demo' })
+  await ui.press({ key: 'run' })
   expect(started).toEqual([])
   expect(asked).toEqual(['Start the demo that shows this change from .claude/launch.json in the Browser pane, so I can check the change myself.'])
   await ui.unmount()
@@ -102,7 +102,7 @@ test('without the Browser pane there is no Run it, and an out-of-date review mak
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await ui.find({ key: 'demo' })).toBeUndefined()
+  expect(await ui.find({ key: 'run' })).toBeUndefined()
   expect(await shown(ui)).toEqual(['↻ Review again'])
   expect(await lit(ui)).toEqual(['review'])
   await ui.press({ key: 'review' })
@@ -157,5 +157,31 @@ test('an unreviewed change has a Review step to press, which reviews it', async 
   expect(await lit(ui)).toEqual(['review'])
   await ui.press({ key: 'review' })
   expect(ran).toEqual(['reviewlens:reviewlens'])
+  await ui.unmount()
+})
+
+test('Demo asks ReviewLens for a demo of what the repository shipped, with or without a change of your own', async ($, on) => {
+  world(on, [], { ...STATUS, files: 0, review: null })
+  const ran: string[] = []
+  on('command.run', (_, e) => {
+    ran.push(`${e.command} ${e.args ?? ''}`.trim())
+    return { text: '' }
+  })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ key: 'demo' }))?.props.dimColor).toBe(true)
+  await ui.press({ key: 'demo' })
+  expect(ran).toEqual(['reviewlens:reviewlens demo'])
+  await ui.unmount()
+})
+
+test('outside a repository there is no Demo, only PRs to review', async ($, on) => {
+  world(on, [], { review: null, demos: [] })
+  const clock = mock.clock(on)
+  await $.session.start({ cwd: '/tmp', surface: 'desktop', isInteractive: true })
+  // With no repository there's no store read to wait on, so let the band's status land before looking.
+  await clock.settle()
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.findAll({ type: 'Button' })).map(b => b.key)).toEqual(['requested'])
   await ui.unmount()
 })

@@ -14,6 +14,9 @@
 //   node src/local.js answers <review ID> [--wait]     your answers to its questions from the page; --wait waits for new ones
 //   node src/local.js serve              start the page server (reviews start it too) and print the link to every review
 //   node src/local.js serve --pane       the same, and keep running, for the desktop app's Browser pane to start
+//   node src/local.js demo [--since release|7d|2026-12-01] [--detail quick|standard|deep]
+//                                        talking points and a demo path for what this repository shipped since then,
+//                                        from its merged PRs, commits and release notes (default: since the latest release)
 //   node src/local.js status             JSON for the band above Claude Code's chat box: this branch's change, its last
 //                                        review, and the demos in .claude/launch.json
 // Reviews go to ~/.reviewlens (or DATA_DIR): <id>/index.html is each one's dashboard, index.html lists them all.
@@ -27,6 +30,7 @@ import { join } from "node:path";
 import { text as readStdin } from "node:stream/consumers";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { collectPullRequest, INTENSITIES, linkedIssues, reviewChanges } from "./review.js";
+import { collectShipped, demoMarkdown, DETAILS, parseSince, writeDemo } from "./demo.js";
 import { collectLocalChanges, localStatus, repoName } from "./git.js";
 import { dashboardFiles, indexEntry, renderIndex, reviewMarkdown } from "./render.js";
 import { ghOctokit } from "./gh.js";
@@ -71,7 +75,7 @@ export function parseArgs(argv) {
   if (picks.some((n) => !Number.isInteger(n) || n < 1)) throw new Error(`--issues takes issue numbers like 1,3, not "${issues}".`);
   const open = !rest.includes("--no-open");
   if (!open) rest.splice(rest.indexOf("--no-open"), 1);
-  return { intensity, picks, open, repo: take("--repo"), rest };
+  return { intensity, picks, open, repo: take("--repo"), since: take("--since"), detail: take("--detail"), rest };
 }
 
 const loadIndex = () => readFile(INDEX, "utf8").then(JSON.parse, (err) => (err.code === "ENOENT" ? [] : Promise.reject(err)));
@@ -265,6 +269,25 @@ async function note([sub, ...ids], { repo }) {
   throw new Error("Use note add, note list or note done <ID>.");
 }
 
+// Talking points and a demo path for what this folder's GitHub repository shipped since `since`, for the chat.
+async function demo({ since = "release", detail = "standard" }) {
+  if (!Object.hasOwn(DETAILS, detail)) throw new Error(`--detail takes quick, standard or deep, not "${detail}".`);
+  const name = repoName(process.cwd());
+  if (name.startsWith("local/")) throw new Error("This folder's repository has no GitHub remote, so there's nothing on GitHub to demo.");
+  const [owner, repo] = name.split("/");
+  const api = async (path) => JSON.parse(gh("api", path));
+  let window;
+  if (since === "release") {
+    const latest = await api(`repos/${owner}/${repo}/releases/latest`).catch(() => null);
+    if (!latest) throw new Error(`${name} has no releases yet: choose a number of days, like --since 7d, or a date.`);
+    window = { since: latest.published_at, label: `since ${latest.tag_name}` };
+  } else window = parseSince(since);
+  const shipped = await collectShipped(api, { owner, repo }, window.since);
+  if (!shipped.prs.length && !shipped.commits.length && !shipped.releases.length) return console.log(`Nothing shipped to ${name}'s ${shipped.branch} ${window.label}.`);
+  console.error(`Writing a ${detail} demo from ${shipped.prs.length} merged pull requests, ${shipped.commits.length} commits and ${shipped.releases.length} releases with Claude Code…`);
+  console.log(demoMarkdown(shipped, await writeDemo(shipped, { detail, label: window.label }), { label: window.label, detail }));
+}
+
 // What the band above Claude Code's chat box shows. Outside a repository, only the demos.
 async function status() {
   let change = null;
@@ -285,7 +308,7 @@ if (fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   try {
     const opts = parseArgs(process.argv.slice(2));
     const [command, ...rest] = opts.rest;
-    const commands = { requested: () => reviewRequested(opts), act: () => act(rest, opts), issue: () => issue(rest, opts), note: () => note(rest, opts), answers: () => answers(rest), serve: () => serve(rest), status };
+    const commands = { requested: () => reviewRequested(opts), act: () => act(rest, opts), issue: () => issue(rest, opts), note: () => note(rest, opts), answers: () => answers(rest), serve: () => serve(rest), demo: () => demo(opts), status };
     await (Object.hasOwn(commands, command ?? "") ? commands[command] : () => reviewOne(command, opts))();
   } catch (err) {
     console.error(`ReviewLens: ${err.stderr?.toString().trim() || err.message}`);

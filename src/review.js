@@ -82,7 +82,7 @@ One issue at the right length and tone:
 
 const nullableInt = { anyOf: [{ type: "integer" }, { type: "null" }] };
 const str = (description) => (description ? { type: "string", description } : { type: "string" });
-const obj = (properties) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
+export const obj = (properties) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
 const list = (items) => ({ type: "array", items });
 
 const ISSUE = obj({
@@ -225,7 +225,7 @@ export function splitPatch(patch, max) {
 }
 
 // Cut to max characters, saying so. Only for what isn't code: a long description or commit list.
-const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}\n…(cut short: ${text.length - max} more characters)\n` : text);
+export const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}\n…(cut short: ${text.length - max} more characters)\n` : text);
 const commitBlock = (c, body) => `\n<commit sha="${c.sha}">\n<message>\n${c.message}\n</message>\n${body}</commit>\n`;
 const fileDiffs = (files) => files.map((f) => `--- ${f.filename} (${f.status}, +${f.additions} -${f.deletions})\n${f.patch ?? "(no text diff)"}\n\n`).join("");
 
