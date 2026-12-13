@@ -88,7 +88,8 @@ test('where the app refuses the call, or there are several demos, Run it asks Cl
   expect(await ui.findAll({ type: 'Button', text: /Run/ })).toHaveLength(1)
   await ui.press({ key: 'run' })
   expect(started).toEqual([])
-  expect(asked).toEqual(['Start the demo that shows this change from .claude/launch.json in the Browser pane, so I can check the change myself.'])
+  expect(asked).toEqual(["Run the project: start the configuration that runs what this change touches from .claude/launch.json in the Browser pane, as it is, so I can try my change myself. Don't set up sample data or sign in with a demo account."])
+  expect(asked[0]).not.toMatch(/\bdemo\b(?! account)/)
   await ui.unmount()
 })
 

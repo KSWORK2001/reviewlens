@@ -24,13 +24,14 @@ async function refresh($: EngineInterface): Promise<Band | null> {
 }
 
 // One configuration goes straight to the Browser pane, with no model turn. With several, or where the app refuses
-// the call, Claude starts the one that shows the change.
-async function demo($: EngineInterface, names: string[]) {
+// the call, Claude starts the one that runs what the change touches. It asks for the project as it is: the word
+// "demo" here had Claude stage one, with sample data and a demo account.
+async function run($: EngineInterface, names: string[]) {
   const [name] = names
   const started = names.length === 1 ? await $.tool.call({ tool: PREVIEW, name }).catch(() => undefined) : undefined
   if (started === undefined || started.deny !== undefined || started.isError) {
-    const which = names.length === 1 ? `the "${name}" demo` : 'the demo that shows this change'
-    await $.prompt.submit({ text: `Start ${which} from .claude/launch.json in the Browser pane, so I can check the change myself.` })
+    const which = names.length === 1 ? `the "${name}" configuration` : 'the configuration that runs what this change touches'
+    await $.prompt.submit({ text: `Run the project: start ${which} from .claude/launch.json in the Browser pane, as it is, so I can try my change myself. Don't set up sample data or sign in with a demo account.` })
   }
   // Seen as of now: the next change to the code makes it unchecked again.
   const now = await refresh($)
@@ -94,7 +95,7 @@ export const register: Register = on => {
     const step = !hasChange ? 'prs' : b.demos.length > 0 && !b.isChecked ? 'run' : !b.review?.isCurrent ? 'review' : undefined
     const isDim = (s: string) => e.props.isWorking || step !== s
 
-    const press = { run: () => quiet(demo($, b.demos)), review: () => quiet(review($)) }
+    const press = { run: () => quiet(run($, b.demos)), review: () => quiet(review($)) }
 
     return (
       <Box flexDirection="row" alignItems="center" gap={3} width={width}>
