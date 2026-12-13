@@ -17,6 +17,9 @@
 //   node src/local.js demo [--since release|7d|2026-12-01] [--detail quick|standard|deep]
 //                                        talking points and a demo path for what this repository shipped since then,
 //                                        from its merged PRs, commits and release notes (default: since the latest release)
+//   node src/local.js compare [<branch>]  check out another branch (default: the default branch) beside this one, with
+//                                        the .env files copied, for Claude to run both in the Browser pane
+//   node src/local.js compare --stop     delete those checkouts
 //   node src/local.js status             JSON for the band above Claude Code's chat box: this branch's change, its last
 //                                        review, and the demos in .claude/launch.json
 // Reviews go to ~/.reviewlens (or DATA_DIR): <id>/index.html is each one's dashboard, index.html lists them all.
@@ -31,6 +34,8 @@ import { text as readStdin } from "node:stream/consumers";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { collectPullRequest, INTENSITIES, linkedIssues, reviewChanges } from "./review.js";
 import { collectShipped, demoMarkdown, DETAILS, parseSince, writeDemo } from "./demo.js";
+import { ciStatus } from "./ci.js";
+import { comparing, defaultBranch, prepareCompare, stopCompare } from "./compare.js";
 import { collectLocalChanges, localStatus, repoName } from "./git.js";
 import { dashboardFiles, indexEntry, renderIndex, reviewMarkdown } from "./render.js";
 import { ghOctokit } from "./gh.js";
@@ -288,6 +293,19 @@ async function demo({ since = "release", detail = "standard" }) {
   console.log(demoMarkdown(shipped, await writeDemo(shipped, { detail, label: window.label }), { label: window.label, detail }));
 }
 
+// Another branch checked out beside this one, for Claude to run both; or, with --stop, the checkouts deleted.
+async function compare(args) {
+  const where = { dir: join(DIR, "compare") };
+  if (args.includes("--stop")) {
+    const gone = stopCompare(process.cwd(), where);
+    return console.log(gone.length ? `Deleted the checkouts of ${gone.map((c) => c.branch).join(", ")}: ${gone.map((c) => c.dir).join(", ")}` : "Nothing to stop: no branch is checked out for comparing.");
+  }
+  const c = prepareCompare(process.cwd(), args[0] ?? defaultBranch(process.cwd()), where);
+  console.log(`Checked out ${c.ref} (${c.sha.slice(0, 7)}) to compare with your branch, ${c.current}, at ${c.dir}`);
+  console.log(c.envs.length ? `Copied your .env files there: ${c.envs.join(", ")}` : "There were no .env files to copy.");
+  console.log(`Your branch runs from ${c.root} as usual, uncommitted changes included.`);
+}
+
 // What the band above Claude Code's chat box shows. Outside a repository, only the demos.
 async function status() {
   let change = null;
@@ -300,7 +318,9 @@ async function status() {
   const launch = await readFile(join(process.cwd(), ".claude", "launch.json"), "utf8").then(JSON.parse, () => null);
   const demos = (Array.isArray(launch?.configurations) ? launch.configurations : []).map((c) => c?.name).filter((n) => typeof n === "string" && n && n !== "reviewlens");
   const review = last ? { ready: last.ready, issues: last.issues, isCurrent: last.fingerprint === change.fingerprint } : null;
-  console.log(JSON.stringify({ ...change, review, demos }));
+  const ci = change ? await ciStatus(change.root, repoName(change.root)) : null;
+  const compared = change ? comparing(change.root, { dir: join(DIR, "compare") }).map((c) => c.branch) : [];
+  console.log(JSON.stringify({ ...change, review, demos, ci, comparing: compared }));
 }
 
 // realpath: Node runs the script by its real path, so a symlinked or junctioned plugin folder still counts as run directly.
@@ -308,7 +328,7 @@ if (fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   try {
     const opts = parseArgs(process.argv.slice(2));
     const [command, ...rest] = opts.rest;
-    const commands = { requested: () => reviewRequested(opts), act: () => act(rest, opts), issue: () => issue(rest, opts), note: () => note(rest, opts), answers: () => answers(rest), serve: () => serve(rest), demo: () => demo(opts), status };
+    const commands = { requested: () => reviewRequested(opts), act: () => act(rest, opts), issue: () => issue(rest, opts), note: () => note(rest, opts), answers: () => answers(rest), serve: () => serve(rest), demo: () => demo(opts), compare: () => compare(rest), status };
     await (Object.hasOwn(commands, command ?? "") ? commands[command] : () => reviewOne(command, opts))();
   } catch (err) {
     console.error(`ReviewLens: ${err.stderr?.toString().trim() || err.message}`);

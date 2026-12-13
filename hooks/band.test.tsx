@@ -186,3 +186,91 @@ test('outside a repository there is no Demo, only PRs to review', async ($, on) 
   expect((await ui.findAll({ type: 'Button' })).map(b => b.key)).toEqual(['requested'])
   await ui.unmount()
 })
+
+test('a failing CI is red, and pressing it asks Claude what broke', async ($, on) => {
+  world(on, [], { ...STATUS, ci: { state: 'failing', failing: 2, total: 5 } })
+  const asked: string[] = []
+  on('prompt.submit', (_, e) => {
+    asked.push(e.text)
+    return { text: e.text }
+  })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: '✗ CI: 2 failing' }))?.props.color).toBe('error')
+  await ui.press({ key: 'ci' })
+  expect(asked).toEqual(["CI is failing on this branch's latest pushed commit. Look at the failing checks with gh, tell me what broke, and suggest a fix."])
+  await ui.unmount()
+})
+
+for (const [ci, text, color] of [
+  [{ state: 'passed', total: 3 }, '✓ CI passed', 'success'],
+  [{ state: 'running', total: 3 }, '● CI running', 'warning'],
+  [{ state: 'unpushed', unpushed: 1 }, 'CI: 1 commit not pushed', undefined],
+] as const) {
+  test(`CI ${ci.state} reads "${text}"`, async ($, on) => {
+    world(on, [], { ...STATUS, ci })
+    await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    const found = await ui.find({ type: 'Text', text })
+    expect(found).toBeDefined()
+    expect(found?.props.color).toBe(color)
+    expect(await ui.find({ key: 'ci' })).toBeUndefined()
+    await ui.unmount()
+  })
+}
+
+test('while CI runs the band asks again every 30 seconds, and stops once it is done', async ($, on) => {
+  let ci: object = { state: 'running', total: 2 }
+  let asked = 0
+  mock.store(on)
+  on('process.run', () => {
+    asked++
+    return { value: { exitCode: 0, stdout: JSON.stringify({ ...STATUS, ci }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('tool.list', () => ({ value: [] }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const clock = mock.clock(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await clock.settle()
+  expect(asked).toBe(1)
+  await clock.advance(30_000)
+  expect(asked).toBe(2)
+  ci = { state: 'passed', total: 2 }
+  await clock.advance(30_000)
+  expect(asked).toBe(3)
+  await clock.advance(90_000)
+  expect(asked).toBe(3)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: '✓ CI passed' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('Compare asks ReviewLens to compare with another branch, and becomes Stop comparing while one is checked out', async ($, on) => {
+  world(on, [], { ...STATUS, comparing: ['main'] })
+  const ran: string[] = []
+  on('command.run', (_, e) => {
+    ran.push(`${e.command} ${e.args ?? ''}`.trim())
+    return { text: '' }
+  })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ key: 'compare' }))?.props.label).toBe('Stop comparing')
+  await ui.press({ key: 'compare' })
+  expect(ran).toEqual(['reviewlens:reviewlens compare --stop'])
+  await ui.unmount()
+})
+
+test('Compare, when nothing is checked out, starts one', async ($, on) => {
+  world(on, [])
+  const ran: string[] = []
+  on('command.run', (_, e) => {
+    ran.push(`${e.command} ${e.args ?? ''}`.trim())
+    return { text: '' }
+  })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ key: 'compare' }))?.props.label).toBe('Compare')
+  await ui.press({ key: 'compare' })
+  expect(ran).toEqual(['reviewlens:reviewlens compare'])
+  await ui.unmount()
+})

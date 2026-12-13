@@ -17,6 +17,10 @@ export type Band = {
   demos: string[]
   // Run it was pressed since the code last changed.
   isChecked: boolean
+  // GitHub's checks on the latest commit pushed, or how many commits aren't pushed yet; absent or null: nothing to say.
+  ci?: { state: 'passed' | 'running'; total: number } | { state: 'failing'; failing: number; total: number } | { state: 'unpushed'; unpushed: number } | null
+  // The branches checked out beside this one for comparing.
+  comparing?: string[]
 }
 
 declare module 'claude-code' {

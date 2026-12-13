@@ -78,11 +78,14 @@ npm run review -- owner/repo#123   # or `requested`, or no argument for local ch
 
 ### The band above the chat box
 
-While you work, ReviewLens keeps one row above Claude Code's chat box: a checklist for this branch's change on the left, and on the right the lines it changes and a **PRs to review** button (`/reviewlens requested`). With no change the checklist says **No changes**.
+While you work, ReviewLens keeps one row above Claude Code's chat box: a checklist for this branch's change on the left, and on the right GitHub's CI result, the lines the change touches and a **PRs to review** button (`/reviewlens requested`). With no change the checklist says **No changes**.
 
 - **○ Run it**, in the desktop app, when your project's `.claude/launch.json` has a configuration besides `reviewlens`: a button that starts it in the Browser pane beside the chat, so you can try the change yourself or show it to your team. With several configurations, Claude starts the one that shows the change. Once you've run it since the last change it reads **✓ Ran it**, and still runs it again.
 - **○ Review**: a button that runs `/reviewlens` on this branch and its uncommitted changes. When the code changed since the last review it's **↻ Review again**. Once the review matches the code it reads **✓ Reviewed**, followed by what it left to fix: must fix in red, should fix in yellow, nits in green, or **Ready to merge**.
+- **Compare**: runs this branch beside another one, each in its own Browser pane tab (see [Compare two branches](#compare-two-branches)). While one is checked out it reads **Stop comparing**.
 - **Demo**, after the checklist and there even with no change: a button that gets a demo of what the repository shipped ready, as an artifact in the chat (see [Demo of what shipped](#demo-of-what-shipped)).
+
+**CI** is what GitHub's checks say about the latest commit you pushed: **✓ CI passed**, **● CI running** (the band checks again every 30 seconds until it's done), or **✗ CI: 2 failing**, a button that asks Claude to look at the failing checks and say what broke. With commits not pushed yet it says so (**CI: 2 commits not pushed**) instead of showing an older commit's result, and with no checks, no GitHub remote or a branch never pushed it shows nothing.
 
 The next step is drawn at full strength: Run it, then Review, or PRs to review when there's no change. While Claude is working, everything is dim.
 
@@ -98,6 +101,16 @@ The band refreshes after each of Claude's turns, and `[-]` collapses it.
 - **How detailed**: quick (3 talking points, about 5 minutes), standard (5, about 10 minutes) or a deep dive (8, about 20 minutes).
 
 ReviewLens reads that window's merged pull requests, commits on the default branch and release notes from GitHub, and Claude, with no tools as in a review, writes the **talking points** (what changed and why it matters, each with the PRs or releases it came from), a **demo path** (the steps to follow live, each with a line to say) and what shipped behind the scenes. It appears in the chat as an artifact. The demo path is only as good as the pull requests' descriptions: where they don't say where something is in the app, it says what to look for instead of guessing. It reads the first 100 commits, merged pull requests and releases of the window.
+
+### Compare two branches
+
+`/reviewlens compare`, or **Compare** in the band, runs your branch, as it is in your folder with uncommitted changes, beside another branch: the default branch, or one you name (`/reviewlens compare develop`). Each opens in its own Browser pane tab, at the same page, so you can try both.
+
+ReviewLens checks the other branch out in its own folder under `~/.reviewlens/compare` (a git worktree; your folder is never touched), from origin when your local copy of that branch is behind, and copies your `.env` files there, since git doesn't carry them. Claude installs its dependencies and starts it on another port, since every project starts differently.
+
+If your app has a database, Claude asks which one the other branch should use: **a copy of yours** (the default; Claude makes it the way your database allows, like a copied SQLite file or a Postgres template), or **the same one**, with a warning: if your branch changed the schema or data, the other branch may break, or write data yours doesn't expect.
+
+**Stop comparing** (or `/reviewlens compare --stop`) stops the other branch, deletes its checkout and any database copy, and takes its configuration out of `.claude/launch.json`.
 
 ### Acting on a pull request
 
@@ -142,7 +155,8 @@ Each run reviews only pull requests that are new or have new commits, so a quiet
 | File | What it does |
 | --- | --- |
 | `.claude-plugin/`, `skills/reviewlens/SKILL.md` | The plugin (with its intensity and browser settings), its marketplace entry, and the `/reviewlens` skill, which runs reviews and asks before any action |
-| `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue`, `note`, `answers`, `serve`, `demo`, and `status` for the band |
+| `src/local.js` | The command line the skill runs: reviews, `requested`, `act`, `issue`, `note`, `answers`, `serve`, `demo`, `compare`, and `status` for the band |
+| `src/compare.js`, `src/ci.js` | Compare's checkouts of another branch (git worktrees, with your `.env` files), and GitHub's CI result for the band |
 | `src/demo.js` | The demo: what a repository shipped in a window of time, read through `gh api`, and the talking points and demo path Claude writes from it |
 | `hooks/band.tsx`, `types/index.d.ts` | The band above the chat box: runs `status` after each turn, starts your app in the Browser pane, and asks for reviews and demos |
 | `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer and ponytail's review checks. Then it hunts the riskiest files for suspected bugs and checks each suspect against the code in a call of its own |

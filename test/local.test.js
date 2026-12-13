@@ -161,7 +161,7 @@ test("local review: only uncommitted changes when there's no remote", (t) => {
   assert.deepEqual(branch.commits.map((c) => c.message), ["Japanese"]);
 });
 
-test("status: the band's summary, this folder's last review while the code is unchanged, and its demos", (t) => {
+test("status: the band's summary, this folder's last review while the code is unchanged, its demos, and no CI or comparing without a remote", (t) => {
   const dir = temp(t);
   const data = temp(t);
   const git = gitIn(dir);
@@ -180,7 +180,7 @@ test("status: the band's summary, this folder's last review while the code is un
   // A review records the same fingerprint, so the band can tell it's still current.
   assert.equal(collectLocalChanges(dir).fingerprint, s.fingerprint);
   writeFileSync(join(data, "reviews.json"), JSON.stringify([{ root: s.root, fingerprint: s.fingerprint, ready: "no", issues: { critical: 1, important: 0, minor: 0 } }]));
-  assert.deepEqual(status(), { ...s, review: { ready: "no", issues: { critical: 1, important: 0, minor: 0 }, isCurrent: true }, demos: ["web"] });
+  assert.deepEqual(status(), { ...s, review: { ready: "no", issues: { critical: 1, important: 0, minor: 0 }, isCurrent: true }, demos: ["web"], ci: null, comparing: [] });
 
   // Editing a file git doesn't track yet changes it too.
   writeFileSync(join(dir, "new.js"), "dos();\n");
@@ -189,5 +189,5 @@ test("status: the band's summary, this folder's last review while the code is un
 
   // Outside a repository, only the demos.
   rmSync(join(dir, ".git"), { recursive: true });
-  assert.deepEqual(status(), { review: null, demos: ["web"] });
+  assert.deepEqual(status(), { review: null, demos: ["web"], ci: null, comparing: [] });
 });
