@@ -1,6 +1,7 @@
 // A demo of what a repository shipped in a window of time: talking points and a demo path for whoever presents it,
 // written from its merged pull requests, commits and release notes by Claude Code with no tools, as reviews are.
 import { askClaude, BUDGET, clip, obj } from "./review.js";
+import { esc, plainPage } from "./render.js";
 
 // How much each level asks for: talking points, demo steps, words of detail per point, and minutes it should take.
 export const DETAILS = {
@@ -73,14 +74,34 @@ export function demoPrompt(shipped, { detail, label }) {
 
 export const writeDemo = (shipped, { detail, label }, client) => askClaude(demoPrompt(shipped, { detail, label }), client, { system: SYSTEM, schema: DEMO });
 
-// The demo for the chat, which Claude shows as an artifact where it can.
-export function demoMarkdown(shipped, demo, { label, detail }) {
+// "o/courier, since v2.4.0: 5 merged pull requests, 14 commits, 1 release. Quick detail, about 5 minutes."
+function windowLine(shipped, { label, detail }) {
   const counts = [[shipped.prs.length, "merged pull request"], [shipped.commits.length, "commit"], [shipped.releases.length, "release"]]
     .filter(([n]) => n).map(([n, what]) => `${n} ${what}${n === 1 ? "" : "s"}`).join(", ");
-  const lines = [`## ${demo.title}`, "", `${shipped.owner}/${shipped.repo}, ${label}: ${counts}. ${detail[0].toUpperCase()}${detail.slice(1)} detail, about ${DETAILS[detail].minutes} minutes.`, "", demo.summary, "", "### Talking points", ""];
+  return `${shipped.owner}/${shipped.repo}, ${label}: ${counts}. ${detail[0].toUpperCase()}${detail.slice(1)} detail, about ${DETAILS[detail].minutes} minutes.`;
+}
+
+// The demo for the chat, beside its page.
+export function demoMarkdown(shipped, demo, { label, detail }) {
+  const lines = [`## ${demo.title}`, "", windowLine(shipped, { label, detail }), "", demo.summary, "", "### Talking points", ""];
   demo.talking_points.forEach((p, i) => lines.push(`${i + 1}. **${p.title}**: ${p.detail}${p.refs.length ? ` (${p.refs.join(", ")})` : ""}`));
   lines.push("", "### Demo path", "");
   demo.demo_path.forEach((s, i) => lines.push(`${i + 1}. ${s.do}`, `   Say: "${s.say}"`));
   if (demo.behind_the_scenes.length) lines.push("", "### Behind the scenes", "", ...demo.behind_the_scenes.map((b) => `- ${b}`));
   return lines.join("\n");
+}
+
+// The demo as a page of its own, opened in a new tab: the talking points, then the demo path to follow live, each
+// step with its line to say.
+export function demoPage(shipped, demo, { label, detail }) {
+  const list = (items, row) => `<ol class="panel ledger">${items.map((x, i) => `<li class="issue"><div class="issue__n mono">${i + 1}</div><div class="issue__body">${row(x)}</div></li>`).join("")}</ol>`;
+  const points = list(demo.talking_points, (p) => `<div class="issue__head"><h3 class="issue__title">${esc(p.title)}</h3>${p.refs.length ? `<span class="issue__loc mono">${esc(p.refs.join(", "))}</span>` : ""}</div><p>${esc(p.detail)}</p>`);
+  const path = list(demo.demo_path, (s) => `<p>${esc(s.do)}</p><p class="lede"><em>“${esc(s.say)}”</em></p>`);
+  const behind = demo.behind_the_scenes.length ? `<div class="notes"><section><h2>Behind the scenes</h2><ul>${demo.behind_the_scenes.map((b) => `<li>${esc(b)}</li>`).join("")}</ul></section></div>` : "";
+  return plainPage({
+    title: demo.title,
+    description: demo.summary,
+    main: `<header class="head"><h1>${esc(demo.title)}</h1><p class="lede">${esc(demo.summary)}</p><p class="commit__meta">${esc(windowLine(shipped, { label, detail }))}</p></header>
+<h2 class="section-h">Talking points</h2>${points}<h2 class="section-h">Demo path</h2>${path}${behind}`,
+  });
 }

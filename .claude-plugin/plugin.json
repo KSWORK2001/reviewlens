@@ -1,7 +1,7 @@
 {
   "name": "reviewlens",
   "description": "Personal review aid: reviews a GitHub pull request, the PRs waiting for your review, or your local changes with Claude, and writes an HTML page with the verdict, how it works, issues with fixes and questions for the author. Approves, requests changes, comments, merges, changes PR status and opens follow-up issues from the page or the chat, only when you confirm, and keeps your loose ends per repo.",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "author": {
     "name": "KSWORK2001"
   },
@@ -17,8 +17,8 @@
     "browser": {
       "type": "string",
       "title": "Where review pages open",
-      "description": "pane: the Claude desktop app's Browser pane, beside the chat (your browser elsewhere, like the terminal); desktop: always your default browser. Type one of the two.",
-      "default": "pane"
+      "description": "desktop: a new tab in your default browser, every time, where it stays until you close it. pane: the Claude desktop app's Browser pane beside the chat, which Claude can close or replace before you see it (your browser elsewhere, like the terminal). Type one of the two.",
+      "default": "desktop"
     }
   }
 }

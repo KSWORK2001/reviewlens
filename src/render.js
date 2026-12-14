@@ -592,6 +592,14 @@ export function dashboardFiles(r, { act, id } = {}) {
   return files;
 }
 
+// A page of its own for what isn't a review (a demo): the ReviewLens bar over `main`, ready to open from disk or the
+// page server, like the dashboards.
+export const plainPage = ({ title, description, main }) =>
+  standalone(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(description)}"><style>${CSS}</style></head>
+<body><a class="skip" href="#main">Skip to the content</a>
+<header class="bar"><div class="container bar__in"><span class="mark">${EYE}ReviewLens</span></div></header>
+<main id="main" class="container page">${main}</main></body></html>`);
+
 // What the index page needs to know about one review.
 export const indexEntry = (r, id) => ({
   id,

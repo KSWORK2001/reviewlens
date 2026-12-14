@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collectShipped, demoMarkdown, demoPrompt, parseSince, writeDemo } from "../src/demo.js";
+import { collectShipped, demoMarkdown, demoPage, demoPrompt, parseSince, writeDemo } from "../src/demo.js";
 
 const NOW = new Date("2026-12-11T12:00:00Z");
 const SINCE = "2026-12-01T09:00:00Z";
@@ -90,4 +90,24 @@ test("demoMarkdown gives the window, the talking points with where they came fro
     "1. Open the delivery log.",
     '   Say: "Watch it retry."',
   ].join("\n"));
+});
+
+test("demoPage is a page of its own: the window, talking points with refs, and each step with its line to say, all escaped", async () => {
+  const shipped = await collectShipped(github().api, { owner: "o", repo: "courier" }, SINCE);
+  const html = demoPage(shipped, {
+    title: "What's new in courier <since> v2.4.0",
+    summary: "Failed webhooks retry now.",
+    talking_points: [{ title: "Retries & backoff", detail: "Up to 8 tries.", refs: ["#418", "v2.5.0"] }],
+    demo_path: [{ do: "Open the <delivery> log.", say: "Watch it retry." }],
+    behind_the_scenes: ["Faster tests"],
+  }, { label: "since v2.4.0", detail: "quick" });
+  assert.match(html, /^<!doctype html>/);
+  assert.match(html, /<title>What&#39;s new in courier &lt;since&gt; v2\.4\.0<\/title>|<title>What's new in courier &lt;since&gt; v2\.4\.0<\/title>/);
+  assert.match(html, /o\/courier, since v2\.4\.0: 1 merged pull request, 1 commit, 1 release\. Quick detail, about 5 minutes\./);
+  assert.match(html, /<h3 class="issue__title">Retries &amp; backoff<\/h3><span class="issue__loc mono">#418, v2\.5\.0<\/span>/);
+  assert.match(html, /<p>Open the &lt;delivery&gt; log\.<\/p><p class="lede"><em>“Watch it retry\.”<\/em><\/p>/);
+  assert.match(html, /<h2>Behind the scenes<\/h2><ul><li>Faster tests<\/li><\/ul>/);
+  // Like the dashboards: no scripts, fonts inlined, nothing else loaded.
+  assert.match(html, /Content-Security-Policy" content="default-src 'none'/);
+  assert.doesNotMatch(html, /<script/);
 });

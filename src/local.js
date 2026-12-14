@@ -16,7 +16,8 @@
 //   node src/local.js serve --pane       the same, and keep running, for the desktop app's Browser pane to start
 //   node src/local.js demo [--since release|7d|2026-12-01] [--detail quick|standard|deep]
 //                                        talking points and a demo path for what this repository shipped since then,
-//                                        from its merged PRs, commits and release notes (default: since the latest release)
+//                                        from its merged PRs, commits and release notes (default: since the latest release),
+//                                        as a page opened in a new browser tab (not with --no-open)
 //   node src/local.js compare [<branch>]  check out another branch (default: the default branch) beside this one, with
 //                                        the .env files copied, for Claude to run both in the Browser pane
 //   node src/local.js compare --stop     delete those checkouts
@@ -33,7 +34,7 @@ import { join } from "node:path";
 import { text as readStdin } from "node:stream/consumers";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { collectPullRequest, INTENSITIES, linkedIssues, reviewChanges } from "./review.js";
-import { collectShipped, demoMarkdown, DETAILS, parseSince, writeDemo } from "./demo.js";
+import { collectShipped, demoMarkdown, demoPage, DETAILS, parseSince, writeDemo } from "./demo.js";
 import { ciStatus } from "./ci.js";
 import { comparing, defaultBranch, prepareCompare, stopCompare } from "./compare.js";
 import { collectLocalChanges, localStatus, repoName } from "./git.js";
@@ -175,8 +176,14 @@ async function reviewOne(arg, { intensity, open }) {
   console.log(reviewMarkdown(r, page));
   console.log(`\nReview ID: ${id}`);
   if (r.mine && r.questions.length && page.startsWith("http")) console.log(`Answers: the page can send the user's answers to its questions. To get them, run: answers ${id} --wait`);
+  if (open) openPage(page);
+}
+
+// A new tab in the default browser, every time, so the page is there even when the chat moves on; best effort, as
+// the link is printed either way.
+function openPage(link) {
   const opener = { darwin: "open", win32: "explorer", linux: "xdg-open" }[process.platform];
-  if (opener && open) execFile(opener, [page], () => {}); // best effort: the link is printed either way
+  if (opener) execFile(opener, [link], () => {});
 }
 
 // Every open pull request waiting for your review, one at a time; ones already reviewed at their current head are skipped.
@@ -275,7 +282,7 @@ async function note([sub, ...ids], { repo }) {
 }
 
 // Talking points and a demo path for what this folder's GitHub repository shipped since `since`, for the chat.
-async function demo({ since = "release", detail = "standard" }) {
+async function demo({ since = "release", detail = "standard", open }) {
   if (!Object.hasOwn(DETAILS, detail)) throw new Error(`--detail takes quick, standard or deep, not "${detail}".`);
   const name = repoName(process.cwd());
   if (name.startsWith("local/")) throw new Error("This folder's repository has no GitHub remote, so there's nothing on GitHub to demo.");
@@ -290,7 +297,14 @@ async function demo({ since = "release", detail = "standard" }) {
   const shipped = await collectShipped(api, { owner, repo }, window.since);
   if (!shipped.prs.length && !shipped.commits.length && !shipped.releases.length) return console.log(`Nothing shipped to ${name}'s ${shipped.branch} ${window.label}.`);
   console.error(`Writing a ${detail} demo from ${shipped.prs.length} merged pull requests, ${shipped.commits.length} commits and ${shipped.releases.length} releases with Claude Code…`);
-  console.log(demoMarkdown(shipped, await writeDemo(shipped, { detail, label: window.label }), { label: window.label, detail }));
+  const written = await writeDemo(shipped, { detail, label: window.label });
+  const id = randomUUID();
+  await mkdir(join(DIR, id), { recursive: true, mode: 0o700 });
+  await writeFile(join(DIR, id, "index.html"), demoPage(shipped, written, { label: window.label, detail }));
+  const page = (await pages()).link(id, "index.html");
+  console.log(demoMarkdown(shipped, written, { label: window.label, detail }));
+  console.log(`\nDemo page: ${page}`);
+  if (open) openPage(page);
 }
 
 // Another branch checked out beside this one, for Claude to run both; or, with --stop, the checkouts deleted.

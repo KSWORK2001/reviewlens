@@ -5,7 +5,7 @@ A personal Claude Code plugin that helps you review code, so a 500-line AI-writt
 In a Claude Code session, type **`/reviewlens`** and ReviewLens will:
 
 1. Read every commit, every changed line, and the full new version of each changed file, so it can explain how the code works rather than repeat the PR description.
-2. Write an **HTML page** for the review, and open it beside the chat in the Claude desktop app's Browser pane (or your browser), laid out like the [superpowers](https://github.com/obra/superpowers) code-reviewer template:
+2. Write an **HTML page** for the review, and open it in a new tab of your browser, laid out like the [superpowers](https://github.com/obra/superpowers) code-reviewer template:
    - **Ready to merge?** Yes, with fixes, or no, and why, in a sentence or two.
    - **What it does**, in a sentence or two, and **How it works**, a file-by-file walkthrough in reading order.
    - **Strengths:** what's done well, specifically.
@@ -66,7 +66,7 @@ Add `--chill`, `--moderate` or `--assertive` to any of these for one review. The
 | Moderate (default) | Every critical and important issue, and minor ones worth the author's time. Up to five questions |
 | Assertive | Every real issue, minor ones included (naming, duplication, missing tests and docs), challenges design choices, up to eight questions |
 
-Another setting, **Where review pages open**, is `pane` (the default) for the desktop app's Browser pane, or `desktop` for your default browser. In the pane, Claude adds a `reviewlens` entry to your project's `.claude/launch.json`, since that's how the pane starts what it shows. Outside the desktop app, pages always open in your browser.
+Another setting, **Where review pages open**, is `desktop` (the default): every review and demo page opens in a new tab of your default browser, where it stays until you close it, so a page can't vanish before you've seen it. `pane` shows them in the desktop app's Browser pane beside the chat instead, where Claude can close or replace them. In the pane, Claude adds a `reviewlens` entry to your project's `.claude/launch.json`, since that's how the pane starts what it shows. Outside the desktop app, pages always open in your browser.
 
 The full name is `/reviewlens:reviewlens`, if another command is also called `reviewlens`. A big change takes a few minutes. Every review is listed, newest first, in `~/.reviewlens/index.html`.
 
@@ -83,7 +83,7 @@ While you work, ReviewLens keeps one row above Claude Code's chat box: a checkli
 - **○ Run it**, in the desktop app, when your project's `.claude/launch.json` has a configuration besides `reviewlens`: a button that starts it in the Browser pane beside the chat, so you can try the change yourself or show it to your team. With several configurations, Claude starts the one that shows the change. Once you've run it since the last change it reads **✓ Ran it**, and still runs it again.
 - **○ Review**: a button that runs `/reviewlens` on this branch and its uncommitted changes. When the code changed since the last review it's **↻ Review again**. Once the review matches the code it reads **✓ Reviewed**, followed by what it left to fix: must fix in red, should fix in yellow, nits in green, or **Ready to merge**.
 - **Compare**: runs this branch beside another one, each in its own Browser pane tab (see [Compare two branches](#compare-two-branches)). While one is checked out it reads **Stop comparing**.
-- **Demo**, after the checklist and there even with no change: a button that gets a demo of what the repository shipped ready, as an artifact in the chat (see [Demo of what shipped](#demo-of-what-shipped)).
+- **Demo**, after the checklist and there even with no change: a button that gets a demo of what the repository shipped ready, as a page in a new browser tab (see [Demo of what shipped](#demo-of-what-shipped)).
 
 **CI** is what GitHub's checks say about the latest commit you pushed: **✓ CI passed**, **● CI running** (the band checks again every 30 seconds until it's done), or **✗ CI: 2 failing**, a button that asks Claude to look at the failing checks and say what broke. With commits not pushed yet it says so (**CI: 2 commits not pushed**) instead of showing an older commit's result, and with no checks, no GitHub remote or a branch never pushed it shows nothing.
 
@@ -100,7 +100,7 @@ The band refreshes after each of Claude's turns, and `[-]` collapses it.
 - **How far back**: since the last release, the last 7 or 30 days, or a number of days or a date you type.
 - **How detailed**: quick (3 talking points, about 5 minutes), standard (5, about 10 minutes) or a deep dive (8, about 20 minutes).
 
-ReviewLens reads that window's merged pull requests, commits on the default branch and release notes from GitHub, and Claude, with no tools as in a review, writes the **talking points** (what changed and why it matters, each with the PRs or releases it came from), a **demo path** (the steps to follow live, each with a line to say) and what shipped behind the scenes. It appears in the chat as an artifact. The demo path is only as good as the pull requests' descriptions: where they don't say where something is in the app, it says what to look for instead of guessing. It reads the first 100 commits, merged pull requests and releases of the window.
+ReviewLens reads that window's merged pull requests, commits on the default branch and release notes from GitHub, and Claude, with no tools as in a review, writes the **talking points** (what changed and why it matters, each with the PRs or releases it came from), a **demo path** (the steps to follow live, each with a line to say) and what shipped behind the scenes. It opens as a page in a new tab of your browser, and the chat gets it too. The demo path is only as good as the pull requests' descriptions: where they don't say where something is in the app, it says what to look for instead of guessing. It reads the first 100 commits, merged pull requests and releases of the window.
 
 ### Compare two branches
 
