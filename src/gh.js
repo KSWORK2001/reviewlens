@@ -31,6 +31,8 @@ export function ghOctokit({ run = execFile } = {}) {
         get: (p) => json([pull(p)]),
         listFiles: (p) => `${pull(p)}/files`,
         listCommits: (p) => `${pull(p)}/commits`,
+        listReviewComments: (p) => `${pull(p)}/comments`,
+        listReviews: (p) => `${pull(p)}/reviews`,
         createReview: ({ owner, repo, pull_number, ...body }) => post(`${pull({ owner, repo, pull_number })}/reviews`, body),
         update: ({ owner, repo, pull_number, ...body }) => send("PATCH", pull({ owner, repo, pull_number }), body),
         merge: ({ owner, repo, pull_number, ...body }) => send("PUT", `${pull({ owner, repo, pull_number })}/merge`, body),
@@ -42,6 +44,7 @@ export function ghOctokit({ run = execFile } = {}) {
       },
       issues: {
         get: ({ owner, repo, issue_number }) => json([`repos/${owner}/${repo}/issues/${issue_number}`]),
+        listComments: ({ owner, repo, issue_number }) => `repos/${owner}/${repo}/issues/${issue_number}/comments`,
         create: ({ owner, repo, ...body }) => post(`repos/${owner}/${repo}/issues`, body),
       },
       repos: {

@@ -67,7 +67,7 @@ const agentTask = (f) =>
   `In ${f.file}${f.line == null ? "" : ` around line${ranged(f) ? "s" : ""} ${lines(f)}`}: ${f.title}. ${f.problem} Fix: ${f.fix}`;
 // The change's own issues, then what it left behind, most severe first in each, numbered once, so "issue 3" means
 // the same thing in the chat and on every dashboard page.
-const numbered = (r) =>
+export const numbered = (r) =>
   [false, true].flatMap((behind) => SEVERITIES.flatMap((s) => r.issues.filter((f) => f.severity === s && leftBehind(f) === behind))).map((f, i) => ({ ...f, n: i + 1 }));
 
 // Turns a GitHub unified-diff patch into rows with old/new line numbers.
@@ -90,6 +90,34 @@ export function parsePatch(patch) {
 }
 
 const severityMd = (s) => `${DOT[s]} ${SEVERITY[s]} (${URGENCY[s]})`;
+
+// What happened to the last review's issues.
+const FOLLOW_STATUS = { fixed: "Fixed", partly: "Partly fixed", open: "Still open", unclear: "Can't tell" };
+const FOLLOW_ICON = { fixed: "✅", partly: "🟡", open: "❌", unclear: "❔" };
+const sinceLine = (u) =>
+  `Last reviewed ${new Date(u.since.createdAt).toISOString().slice(0, 16).replace("T", " ")} UTC, at ${String(u.since.headSha).slice(0, 7)}; ${
+    u.commits == null ? "the branch was rebased or force-pushed since" : `${plural(u.commits.length, "new commit")} since`
+  }. ${["fixed", "partly", "open", "unclear"].map((k) => [k, u.earlier.filter((e) => e.status === k).length]).filter(([, n]) => n).map(([k, n]) => `${n} ${FOLLOW_STATUS[k].toLowerCase()}`).join(", ")}.`;
+
+// What a new or upgraded package's registry says about it, in a line: "installs 4.18.1, 13 years old, 220M downloads a week, MIT, no known vulnerabilities".
+const age = (days) => (days < 60 ? plural(days, "day") : days < 730 ? plural(Math.floor(days / 30), "month") : plural(Math.floor(days / 365), "year"));
+const compact = (k) => (k >= 1e6 ? `${Math.round(k / 1e5) / 10}M` : k >= 1e3 ? `${Math.round(k / 100) / 10}k` : String(k));
+export function packageFacts(d) {
+  const reg = d.ecosystem === "npm" ? "npm" : "PyPI";
+  if (!d.checked) return `Couldn't check it: ${d.error}.`;
+  if (!d.exists) return `Not a package on ${reg}.`;
+  const malware = d.vulns.some((v) => v.isMalware);
+  return [
+    malware && "known malware",
+    d.version && `installs ${d.version}`,
+    d.ageDays != null && `first published ${age(d.ageDays)} ago`,
+    d.weekly != null && `${compact(d.weekly)} downloads a week`,
+    d.license ? d.license : "no license",
+    d.deprecated && "deprecated",
+    !malware && (d.vulns.length ? plural(d.vulns.length, "known vulnerability").replace(/ys$/, "ies") : "no known vulnerabilities"),
+    d.similar && `a typo of \`${d.similar}\``,
+  ].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase()) + ".";
+}
 
 // For each file: new-side line number -> which hunk it's in. GitHub only accepts line comments on these lines.
 function diffLines(files) {
@@ -265,6 +293,7 @@ export function reviewMarkdown(r, dashboardUrl) {
   const v = r.verdict.ready;
   const out = [`## ReviewLens: ${READY_ICON[v]} ${READY[v]}`, "", prose(r.verdict.reasoning), "", `**What it does:** ${prose(r.summary)}`];
   if (r.assumed_load) out.push("", `**Judged for:** ${prose(r.assumed_load)}`);
+  if (r.followUp) out.push("", "### Since your last review", "", sinceLine(r.followUp), "", ...r.followUp.earlier.map((e) => `- ${FOLLOW_ICON[e.status]} **${FOLLOW_STATUS[e.status]}:** #${e.n} ${prose(e.title)} · \`${e.file}${e.line == null ? "" : `:${e.line}`}\`${e.note ? ` · ${prose(e.note)}` : ""}`));
   if (r.walkthrough.length) out.push("", "### How it works", "", ...r.walkthrough.map((w) => `- \`${w.file}\`: ${prose(w.what)}`));
   if (r.spec?.length) {
     out.push("", `### Against ${issueRefs(r)}`, "", ...r.spec.map((s) => `- ${SPEC_ICON[s.status]} **${SPEC_STATUS[s.status]}:** ${prose(s.requirement)}${s.note ? ` · ${prose(s.note)}` : ""}`));
@@ -275,7 +304,7 @@ export function reviewMarkdown(r, dashboardUrl) {
     SEVERITIES.flatMap((s) => {
       const group = list.filter((f) => f.severity === s);
       const item = (f) =>
-        `${f.n}. **${prose(f.title)}** · [\`${loc(f)}\`](${fileUrl(r, f)})${kindLabel(f) ? ` · ${kindLabel(f)}` : ""}\n   ${prose(f.problem)}\n   **Why it matters:** ${prose(f.impact)}\n   **Fix:** ${prose(f.fix)}${f.evidence ? `\n   **Checked:** ${prose(f.evidence)}` : ""}`;
+        `${f.n}. **${prose(f.title)}** · [\`${loc(f)}\`](${fileUrl(r, f)})${kindLabel(f) ? ` · ${kindLabel(f)}` : ""}${f.raised_before ? ` · raised before as #${f.raised_before}` : ""}\n   ${prose(f.problem)}\n   **Why it matters:** ${prose(f.impact)}\n   **Fix:** ${prose(f.fix)}${f.evidence ? `\n   **Checked:** ${prose(f.evidence)}` : ""}`;
       return group.length ? ["", `**${severityMd(s)}**`, "", group.map(item).join("\n\n")] : [];
     });
   const own = issues.filter((f) => !leftBehind(f));
@@ -285,6 +314,7 @@ export function reviewMarkdown(r, dashboardUrl) {
   out.push(...bySeverity(own));
   if (behind.length) out.push("", `### Left behind (${behind.length})`, "", "What the change didn't touch but should have: stale docs, copy and callers, and data from older versions.", ...bySeverity(behind));
   if (linesSaved(r)) out.push("", `**Lean:** about −${plural(linesSaved(r), "line")} possible.`);
+  if (r.dependencies?.length) out.push("", `### New packages (${r.dependencies.length})`, "", ...r.dependencies.map((d) => `- \`${d.name}\` ${d.spec} (${d.change}, \`${d.file}:${d.line}\`): ${prose(packageFacts(d))}`));
   if (r.questions.length) {
     out.push("", "### Questions for the author", "", ...r.questions.map((q, i) => `${i + 1}. ${prose(q.question)} · [\`${loc(q)}\`](${fileUrl(r, q)})`));
   }
@@ -399,13 +429,23 @@ export function renderOverview(r, base) {
 <p>${done.has(n.id) ? text(done.get(n.id).how) : `Still open. Noted ${when(n.createdAt)}.`}</p></div></li>`)
         .join("")}</ol>`
     : "";
+  const since = r.followUp
+    ? `<h2 class="section-h" id="since">Since your last review</h2><p class="byline">${esc(sinceLine(r.followUp))}</p><ol class="panel ledger">${r.followUp.earlier
+        .map((e) => `<li class="issue"><div class="issue__n mono">#${e.n}</div><div class="issue__body"><div class="issue__head"><h3 class="issue__title">${text(e.title)}</h3><span class="chip">${FOLLOW_STATUS[e.status]}</span><span class="issue__loc mono">${breakable(e.file)}${e.line == null ? "" : `<span class="nowrap">:${e.line}</span>`}</span></div>${e.note ? `<p>${text(e.note)}</p>` : ""}</div></li>`)
+        .join("")}</ol>`
+    : "";
+  const packages = r.dependencies?.length
+    ? `<h2 class="section-h" id="packages">New packages</h2><ol class="panel ledger">${r.dependencies
+        .map((d, i) => `<li class="issue"><div class="issue__n mono">${i + 1}</div><div class="issue__body"><div class="issue__head"><h3 class="issue__title"><code>${esc(d.name)}</code> <span class="mono">${esc(d.spec)}</span></h3><span class="chip">${d.change === "added" ? "Added" : `Upgraded from ${esc(d.from)}`}</span><span class="issue__loc mono">${breakable(d.file)}:${d.line}</span></div><p>${text(packageFacts(d))}</p></div></li>`)
+        .join("")}</ol>`
+    : "";
   const bySeverity = (s) => issues.filter((f) => f.severity === s);
   // One ledger per severity; left-behind ones get their own section and ids, after the change's own.
   const groups = (list, prefix) =>
     SEVERITIES.filter((s) => list.some((f) => f.severity === s))
       .map(
         (s) => `<section class="group" id="${prefix}${s}" aria-labelledby="${prefix}${s}-h"><h3 class="group__h" id="${prefix}${s}-h">${GROUP[s]}</h3>
-<ol class="panel ledger">${list.filter((f) => f.severity === s).map((f) => `<li class="issue" id="issue-${f.n}">${record(f, `<h4 class="issue__title">${text(f.title)}</h4>${kindChips(f)}${where(f)}`)}</li>`).join("")}</ol></section>`
+<ol class="panel ledger">${list.filter((f) => f.severity === s).map((f) => `<li class="issue" id="issue-${f.n}">${record(f, `<h4 class="issue__title">${text(f.title)}</h4>${kindChips(f)}${f.raised_before ? `<span class="chip">Raised before as #${f.raised_before}</span>` : ""}${where(f)}`)}</li>`).join("")}</ol></section>`
       )
       .join("");
   const own = issues.filter((f) => !leftBehind(f));
@@ -430,6 +470,7 @@ export function renderOverview(r, base) {
     ["Files reviewed", `<span class="mono">all ${r.files.length}${r.parts > 1 ? `, in ${r.parts} parts` : ""}</span>`],
     ...(r.checks ? [["Checked", esc(checksLine(r.checks))]] : []),
     ...(linesSaved(r) ? [["Lean", `<span class="mono">about −${plural(linesSaved(r), "line")} possible</span>`]] : []),
+    ...(r.dependencies?.length ? [["Packages", `<a href="#packages">${r.dependencies.length} new or upgraded</a>${r.dependencies.some((d) => d.flagged) ? `, ${r.dependencies.filter((d) => d.flagged).length} flagged` : ", checked"}`]] : []),
     ...(r.mentions?.length ? [["Beyond the diff", `<span class="mono">${plural(r.mentions.length, "name")} still used elsewhere, checked</span>`]] : []),
     ...(r.assumed_load ? [["Judged for", text(r.assumed_load)]] : []),
     ["Intensity", INTENSITY[r.intensity]],
@@ -458,7 +499,7 @@ export function renderOverview(r, base) {
     body: `<main id="main" class="container page review"><div class="review__main">
 <header class="head"><h1>${esc(r.title)}</h1>${byline(r)}<p class="lede">${text(r.summary)}</p></header>
 ${tag}
-${walkthrough}${map ? `<h2 class="section-h" id="impact">What it reaches</h2>${map}` : ""}${spec}<h2 class="section-h">Issues</h2>${groups(own, "") || `<p class="empty">No issues found in the ${r.files.length} files reviewed.</p>`}${behindHtml}
+${since}${walkthrough}${map ? `<h2 class="section-h" id="impact">What it reaches</h2>${map}` : ""}${spec}<h2 class="section-h">Issues</h2>${groups(own, "") || `<p class="empty">No issues found in the ${r.files.length} files reviewed.</p>`}${behindHtml}${packages}
 ${questions}${looseEnds}${notes.length ? `<div class="panel notes${notes.length > 1 ? " notes--two" : ""}">${notes.join("")}</div>` : ""}
 ${r.actions && r.number ? actionsPanel(r, issues) : ""}</div><aside class="rail" aria-label="About this pull request"><dl class="panel facts">${facts.map(([k, val]) => `<div><dt>${k}</dt><dd>${val}</dd></div>`).join("")}</dl>
 <section class="panel commits" aria-labelledby="commits-h"><h2 id="commits-h">Commits</h2><ol>${commits}</ol></section></aside></main>`,

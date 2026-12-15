@@ -33,12 +33,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { text as readStdin } from "node:stream/consumers";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { collectPullRequest, INTENSITIES, linkedIssues, reviewChanges } from "./review.js";
+import { collectPullRequest, INTENSITIES, linkedIssues, pullDiscussion, reviewChanges } from "./review.js";
 import { collectShipped, demoMarkdown, demoPage, DETAILS, parseSince, writeDemo } from "./demo.js";
 import { ciStatus } from "./ci.js";
+import { checkDependencies } from "./deps.js";
 import { comparing, defaultBranch, prepareCompare, stopCompare } from "./compare.js";
 import { collectLocalChanges, localStatus, repoName } from "./git.js";
-import { dashboardFiles, indexEntry, renderIndex, reviewMarkdown } from "./render.js";
+import { dashboardFiles, indexEntry, numbered, renderIndex, reviewMarkdown } from "./render.js";
 import { ghOctokit } from "./gh.js";
 import { openFollowUpIssue, postReview } from "./actions.js";
 import { addNote, loadNotes, removeNotes } from "./notes.js";
@@ -157,8 +158,22 @@ async function save(r, id, web) {
 }
 
 const notesFor = async (repo) => (await loadNotes(DIR)).filter((n) => n.repo === repo);
-// What the review reads beyond the change: where the rest of the repository mentions it, its standards, and the issues it closes.
-const withContext = async (changes, octokit) => Object.assign(changes, repoContext(changes, join(DIR, "repos")), { linked: await linkedIssues(octokit, changes) });
+// What the review reads beyond the change: where the rest of the repository mentions it, its standards, the issues it
+// closes, and what's already been said on the pull request.
+const withContext = async (changes, octokit) =>
+  Object.assign(changes, repoContext(changes, join(DIR, "repos")), { linked: await linkedIssues(octokit, changes), discussion: await pullDiscussion(octokit, changes) });
+
+// The last review of this same change (this pull request, or this folder's local changes) when the code has changed
+// since: its issues, numbered as its page numbered them, so the new review can say which are fixed.
+async function previousReview(changes) {
+  const key = changes.number ? `${changes.owner}/${changes.repo}#${changes.number}` : null;
+  const e = (await loadIndex()).find((x) => (key ? x.key === key : x.root && x.root === changes.root));
+  if (!e || (key ? e.headSha === changes.headSha : e.fingerprint === changes.fingerprint)) return null;
+  const r = await readFile(join(DIR, `${e.id}.json`), "utf8").then(JSON.parse, () => null);
+  if (!r?.issues?.length) return null;
+  console.error(`Checking which of the ${r.issues.length} issues from the last review are fixed…`);
+  return { id: e.id, createdAt: r.createdAt, headSha: r.headSha, issues: numbered(r).map(({ n, severity, title, file, line, problem, fix }) => ({ n, severity, title, file, line, problem, fix })) };
+}
 
 async function reviewOne(arg, { intensity, open }) {
   const pr = parsePullRequest(arg ?? "", () => repoName(process.cwd()));
@@ -170,7 +185,9 @@ async function reviewOne(arg, { intensity, open }) {
   const mine = !pr || changes.author === (() => { try { return gh("api", "user", "--jq", ".login").trim(); } catch { return null; } })();
   console.error(`Reviewing ${changes.files.length} changed files with Claude Code, ${intensity} intensity. A big change takes a few minutes…`);
   await withContext(changes, octokit);
-  const r = { ...(await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${changes.owner}/${changes.repo}`) })), mine, root: changes.root, fingerprint: changes.fingerprint };
+  const dependencies = await checkDependencies(changes);
+  const previous = await previousReview(changes);
+  const r = { ...(await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${changes.owner}/${changes.repo}`), dependencies, previous })), mine, root: changes.root, fingerprint: changes.fingerprint };
   const id = randomUUID();
   const page = await save(r, id, await pages());
   console.log(reviewMarkdown(r, page));
@@ -208,7 +225,7 @@ async function reviewRequested({ intensity }) {
       console.error(`Reviewing ${key}…`);
       const changes = await collectPullRequest(octokit, target);
       await withContext(changes, octokit);
-      const r = await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${owner}/${repo}`) });
+      const r = await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${owner}/${repo}`), dependencies: await checkDependencies(changes), previous: await previousReview(changes) });
       const id = randomUUID();
       const done = r.looseEndsDone.length ? `, finishes loose ends ${r.looseEndsDone.map((n) => `#${n.id}`).join(" ")}` : "";
       console.log(`- ${key} "${r.title}": ${r.verdict.ready.replace("_", " ")}, ${r.issues.length} issues, ${r.questions.length} questions${done} → ${await save(r, id, web)} (review ID ${id})`);
