@@ -91,13 +91,23 @@ export function parsePatch(patch) {
 
 const severityMd = (s) => `${DOT[s]} ${SEVERITY[s]} (${URGENCY[s]})`;
 
+// Why an issue was dismissed, as the page says it.
+const DISMISSED = { not_real: "Not a real problem", not_worth: "Not worth it here", not_here: "We don't do this in this repo" };
+// Under each issue, with the page server: plain buttons, one per reason, that dismiss it.
+const dismissForm = (r, f) =>
+  f.dismissed
+    ? `<p class="dismiss">Dismissed: ${DISMISSED[f.dismissed.reason]}. Later reviews of ${esc(`${r.owner}/${r.repo}`)} leave out points like it.</p>`
+    : r.actions
+      ? `<form class="dismiss" method="post" action="${esc(r.actions.url)}"><input type="hidden" name="id" value="${esc(r.actions.id)}"><input type="hidden" name="do" value="dismiss"><input type="hidden" name="n" value="${f.n}"><span>Dismiss:</span>${Object.entries(DISMISSED).map(([k, label]) => `<button type="submit" name="reason" value="${k}">${label}</button>`).join("")}</form>`
+      : "";
+
 // What happened to the last review's issues.
-const FOLLOW_STATUS = { fixed: "Fixed", partly: "Partly fixed", open: "Still open", unclear: "Can't tell" };
-const FOLLOW_ICON = { fixed: "✅", partly: "🟡", open: "❌", unclear: "❔" };
+const FOLLOW_STATUS = { fixed: "Fixed", partly: "Partly fixed", open: "Still open", unclear: "Can't tell", dismissed: "Dismissed" };
+const FOLLOW_ICON = { fixed: "✅", partly: "🟡", open: "❌", unclear: "❔", dismissed: "➖" };
 const sinceLine = (u) =>
   `Last reviewed ${new Date(u.since.createdAt).toISOString().slice(0, 16).replace("T", " ")} UTC, at ${String(u.since.headSha).slice(0, 7)}; ${
     u.commits == null ? "the branch was rebased or force-pushed since" : `${plural(u.commits.length, "new commit")} since`
-  }. ${["fixed", "partly", "open", "unclear"].map((k) => [k, u.earlier.filter((e) => e.status === k).length]).filter(([, n]) => n).map(([k, n]) => `${n} ${FOLLOW_STATUS[k].toLowerCase()}`).join(", ")}.`;
+  }. ${["fixed", "partly", "open", "unclear", "dismissed"].map((k) => [k, u.earlier.filter((e) => e.status === k).length]).filter(([, n]) => n).map(([k, n]) => `${n} ${FOLLOW_STATUS[k].toLowerCase()}`).join(", ")}.`;
 
 // What a new or upgraded package's registry says about it, in a line: "installs 4.18.1, 13 years old, 220M downloads a week, MIT, no known vulnerabilities".
 const age = (days) => (days < 60 ? plural(days, "day") : days < 730 ? plural(Math.floor(days / 30), "month") : plural(Math.floor(days / 365), "year"));
@@ -378,9 +388,9 @@ ${body}</body></html>`;
 }
 
 // One issue as a record: its number, a head (title, location or severity), then what's wrong, why it matters and the fix.
-const record = (f, head) => `<div class="issue__n mono">${f.n}</div><div class="issue__body"><div class="issue__head">${head}</div>
+const record = (f, head, after = "") => `<div class="issue__n mono">${f.n}</div><div class="issue__body"><div class="issue__head">${head}</div>
 <dl class="rec"><dt>What’s wrong</dt><dd>${text(f.problem)}</dd><dt>Why it matters</dt><dd>${text(f.impact)}</dd><dt>Fix</dt><dd class="rec__fix">${text(f.fix)}</dd>${f.evidence ? `<dt>Checked</dt><dd>${text(f.evidence)}</dd>` : ""}</dl>
-${f.replacement ? `<details class="suggest"><summary>Suggested change</summary><pre><code>${esc(f.replacement)}</code></pre></details>` : ""}</div>`;
+${f.replacement ? `<details class="suggest"><summary>Suggested change</summary><pre><code>${esc(f.replacement)}</code></pre></details>` : ""}${after}</div>`;
 
 // What the questions' form does on the page server.
 const REPLY = {
@@ -445,7 +455,7 @@ export function renderOverview(r, base) {
     SEVERITIES.filter((s) => list.some((f) => f.severity === s))
       .map(
         (s) => `<section class="group" id="${prefix}${s}" aria-labelledby="${prefix}${s}-h"><h3 class="group__h" id="${prefix}${s}-h">${GROUP[s]}</h3>
-<ol class="panel ledger">${list.filter((f) => f.severity === s).map((f) => `<li class="issue" id="issue-${f.n}">${record(f, `<h4 class="issue__title">${text(f.title)}</h4>${kindChips(f)}${f.raised_before ? `<span class="chip">Raised before as #${f.raised_before}</span>` : ""}${where(f)}`)}</li>`).join("")}</ol></section>`
+<ol class="panel ledger">${list.filter((f) => f.severity === s).map((f) => `<li class="issue${f.dismissed ? " is-dismissed" : ""}" id="issue-${f.n}">${record(f, `<h4 class="issue__title">${text(f.title)}</h4>${kindChips(f)}${f.raised_before ? `<span class="chip">Raised before as #${f.raised_before}</span>` : ""}${where(f)}`, dismissForm(r, f))}</li>`).join("")}</ol></section>`
       )
       .join("");
   const own = issues.filter((f) => !leftBehind(f));
@@ -470,6 +480,8 @@ export function renderOverview(r, base) {
     ["Files reviewed", `<span class="mono">all ${r.files.length}${r.parts > 1 ? `, in ${r.parts} parts` : ""}</span>`],
     ...(r.checks ? [["Checked", esc(checksLine(r.checks))]] : []),
     ...(linesSaved(r) ? [["Lean", `<span class="mono">about −${plural(linesSaved(r), "line")} possible</span>`]] : []),
+    ...(r.history?.length ? [["Line history", `${plural(new Set(r.history.flatMap((h) => h.commits.map((c) => c.sha))).size, "earlier commit")} behind the edited lines, read`]] : []),
+    ...(r.learnedFrom ? [["Learned", `From ${plural(r.learnedFrom, "issue")} you dismissed in ${esc(`${r.owner}/${r.repo}`)}. Bugs, security risks and data loss are always reported.`]] : []),
     ...(r.dependencies?.length ? [["Packages", `<a href="#packages">${r.dependencies.length} new or upgraded</a>${r.dependencies.some((d) => d.flagged) ? `, ${r.dependencies.filter((d) => d.flagged).length} flagged` : ", checked"}`]] : []),
     ...(r.mentions?.length ? [["Beyond the diff", `<span class="mono">${plural(r.mentions.length, "name")} still used elsewhere, checked</span>`]] : []),
     ...(r.assumed_load ? [["Judged for", text(r.assumed_load)]] : []),

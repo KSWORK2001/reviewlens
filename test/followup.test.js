@@ -77,3 +77,17 @@ test("pullDiscussion reads reviews, line comments and comments, oldest first, an
   assert.match(asked[0].messages[0].content, /<discussion>\n<said by="tristin" on="deliver.js:25" at="2026-12-10T09:30:00Z">\n410 shouldn't retry\.\n<\/said>/);
   assert.match(asked[0].system, /Don't raise a point someone already made unless the code still has the problem/);
 });
+
+test("an earlier issue you dismissed shows as dismissed, and isn't sent to Claude to judge again", async () => {
+  const { client, asked } = claude();
+  const previous = { ...PREVIOUS, issues: PREVIOUS.issues.map((f) => (f.n === 3 ? { ...f, isDismissed: true } : f)) };
+  const r = await reviewChanges(structuredClone(CHANGE), { client, previous });
+  const follow = asked.find((p) => p.system.includes("looking at a change again"));
+  assert.doesNotMatch(follow.messages[0].content, /Old helper/);
+  assert.deepEqual(r.followUp.earlier.map((e) => [e.n, e.status]), [[1, "open"], [2, "fixed"], [3, "dismissed"]]);
+  assert.match(reviewMarkdown(r, "http://x"), /1 fixed, 1 still open, 1 dismissed\./);
+  // All dismissed: nothing to ask Claude.
+  const none = claude();
+  const quiet = await reviewChanges(structuredClone(CHANGE), { client: none.client, previous: { ...PREVIOUS, issues: PREVIOUS.issues.map((f) => ({ ...f, isDismissed: true })) } });
+  assert.equal(quiet.followUp, null);
+});

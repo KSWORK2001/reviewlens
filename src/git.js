@@ -178,6 +178,8 @@ export function collectLocalChanges(cwd, wanted) {
     base: baseName,
     head: pending.length ? `${branch} (with uncommitted changes)` : branch,
     headSha,
+    // What the change started from, for the history of the lines it edits.
+    baseSha: mergeBase,
     fingerprint: fingerprint(text),
     additions: sum(files, "additions"),
     deletions: sum(files, "deletions"),

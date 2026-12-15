@@ -16,6 +16,7 @@ In a Claude Code session, type **`/reviewlens`** and ReviewLens will:
    - **What it reaches:** a small map of what uses the change, what it changes or removes, and what it left behind, with the riskiest part marked. It's drawn by the rules of [diagram-design](https://github.com/cathrynlavery/diagram-design), and skipped when a sentence would do.
    - **Against the linked issue:** when the PR says it closes an issue (`Closes #12`), each of the issue's requirements is marked done, partly done, missing or done wrong, along with what the change does that nobody asked for. This is [Matt Pocock's](https://github.com/mattpocock/skills) spec check, run in a call of its own so a well-built change can't hide that it built the wrong thing.
    - **New packages:** every package the change adds or upgrades in a `package.json` or `requirements*.txt` is looked up on npm or PyPI, and in [OSV](https://osv.dev)'s vulnerability database, before anyone installs it. A package that doesn't exist (AI tools invent names, and anyone can publish one later), known malware, a name one typo off a much more popular package (`lodahs` for `lodash`), one first published in the last 30 days, a deprecated one, known vulnerabilities in the version the spec installs today, or a license that may not fit (no license, or GPL-style in a project that isn't) becomes an issue, and one that doesn't exist or is malware makes the verdict "not ready". Each package gets a line: the version it installs, how old it is, downloads a week, its license and vulnerabilities. Package names go to those registries; nothing else does. pyproject.toml and other ecosystems aren't checked yet.
+   - **The history of the lines it edits:** the review reads the commits that last changed the lines the change removes or edits (`git blame` for local changes, GitHub's blame for pull requests), so a change that undoes an earlier fix, brings back a bug a commit message describes, or removes a deliberate workaround is an issue naming that commit, and "why was this written this way" becomes a question for the author.
    - **Your repo's own rules:** the review reads the repository's CONTRIBUTING, CLAUDE.md, AGENTS.md, coding standards, glossary and decision records. It flags a change that breaks one, quoting the rule, and treats decision records as settled. New tests that check how code works, not what it does (mocked internals, call counts), are flagged too. At Assertive it also checks Fowler's code smells, as judgement calls the repo's own rules override.
    - **Questions for the author**, each tied to a `file:line`: why a design was chosen, what a case should do. On your own change (your branch, or a PR you opened) you answer them on the page and they go straight to Claude in the chat. On someone else's PR you can tick the ones to ask there.
    - **Your loose ends** for that repository, and which ones this change seems to finish.
@@ -138,6 +139,12 @@ You can also do it from the chat. After a review, tell Claude what you want, for
 
 Each issue you pick that's on a changed line becomes a line comment, with a one-click suggested change when the fix is local. The rest go in the review's text.
 
+### Dismissing issues
+
+Every issue on a review page has a **Dismiss** line with three reasons: *Not a real problem*, *Not worth it here* and *We don't do this in this repo*. Pressing one dismisses it at once, marks it on the page, and shows an **Undo**. Or tell Claude: "dismiss issue 4, we don't care about that here".
+
+Later reviews of that repository are told what you dismissed and why, and leave out points like them, and the page says what it learned from ("From 4 issues you dismissed in o/courier"). Bugs, security risks and data loss are always reported, whatever you dismissed. Ask Claude what ReviewLens has learned for a repository to list them, and "forget 2" to undo one. They're kept in `~/.reviewlens/dismissed/`.
+
 ### Loose ends
 
 Tell Claude "ReviewLens, note that Tristin said we'd add retries later" and it remembers it for that repository. "What loose ends do I have?" lists them, and "that one's done" deletes it. Every review of that repository lists your loose ends on its page and says which ones the change seems to finish; Claude asks before deleting those. Loose ends stay on your computer, one file each in `~/.reviewlens/loose-ends/`.
@@ -163,7 +170,8 @@ Each run reviews only pull requests that are new or have new commits, so a quiet
 | `src/demo.js` | The demo: what a repository shipped in a window of time, read through `gh api`, and the talking points and demo path Claude writes from it |
 | `hooks/band.tsx`, `types/index.d.ts` | The band above the chat box: runs `status` after each turn, starts your app in the Browser pane, and asks for reviews and demos |
 | `src/review.js` | Pulls the PR, its commits, diffs and full changed files from GitHub, splits big changes into parts, and asks Claude (Opus 5.5) for a structured review, with a prompt adapted from superpowers' code-reviewer and ponytail's review checks. Then it hunts the riskiest files for suspected bugs and checks each suspect against the code in a call of its own |
-| `src/actions.js`, `src/notes.js` | Posting a review, merging, changing a PR's status or opening a follow-up issue, and your loose ends |
+| `src/actions.js`, `src/notes.js`, `src/dismissed.js` | Posting a review, merging, changing a PR's status or opening a follow-up issue; your loose ends; and the issues you dismissed |
+| `src/history.js` | The commits behind the lines a change edits, from `git blame` or GitHub's blame |
 | `src/server.js` | The page server: serves the pages, previews what a button will do, and does it when you confirm |
 | `src/git.js` | The same for local changes, with `git` |
 | `src/search.js` | The repository beyond the change, and its documented standards: the names a change removes and the functions it edits, searched with `git grep` in your working tree, or in a snapshot of a pull request's head fetched through `gh` (cached in `~/.reviewlens/repos`, its symlinks deleted) |

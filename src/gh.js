@@ -49,6 +49,7 @@ export function ghOctokit({ run = execFile } = {}) {
       },
       repos: {
         getCommit: ({ owner, repo, ref }) => json([`repos/${owner}/${repo}/commits/${ref}`]),
+        compareCommits: ({ owner, repo, basehead }) => json([`repos/${owner}/${repo}/compare/${basehead}?per_page=1`]),
         getContent: async ({ owner, repo, path: p, ref }) => ({
           data: await api(["-H", "Accept: application/vnd.github.raw+json", `repos/${owner}/${repo}/contents/${path(p)}?ref=${ref}`]),
         }),

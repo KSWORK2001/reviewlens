@@ -11,6 +11,9 @@
 //   node src/local.js note add [--repo owner/repo]                                     the loose end on stdin
 //   node src/local.js note list [--repo owner/repo]
 //   node src/local.js note done <ID> [<ID>…]                                            deletes them
+//   node src/local.js dismiss <review ID> --issues 4 [--reason not_real|not_worth|not_here]   later reviews leave out points like it
+//   node src/local.js dismissed list [--repo owner/repo]
+//   node src/local.js dismissed forget <ID> [<ID>…]                                     undoes them
 //   node src/local.js answers <review ID> [--wait]     your answers to its questions from the page; --wait waits for new ones
 //   node src/local.js serve              start the page server (reviews start it too) and print the link to every review
 //   node src/local.js serve --pane       the same, and keep running, for the desktop app's Browser pane to start
@@ -37,12 +40,14 @@ import { collectPullRequest, INTENSITIES, linkedIssues, pullDiscussion, reviewCh
 import { collectShipped, demoMarkdown, demoPage, DETAILS, parseSince, writeDemo } from "./demo.js";
 import { ciStatus } from "./ci.js";
 import { checkDependencies } from "./deps.js";
+import { lineHistory } from "./history.js";
 import { comparing, defaultBranch, prepareCompare, stopCompare } from "./compare.js";
 import { collectLocalChanges, localStatus, repoName } from "./git.js";
 import { dashboardFiles, indexEntry, numbered, renderIndex, reviewMarkdown } from "./render.js";
 import { ghOctokit } from "./gh.js";
 import { openFollowUpIssue, postReview } from "./actions.js";
 import { addNote, loadNotes, removeNotes } from "./notes.js";
+import { dismissIssue, forgetDismissed, loadDismissed, REASONS } from "./dismissed.js";
 import { answersFile, reviewServer } from "./server.js";
 import { repoContext } from "./search.js";
 
@@ -82,7 +87,7 @@ export function parseArgs(argv) {
   if (picks.some((n) => !Number.isInteger(n) || n < 1)) throw new Error(`--issues takes issue numbers like 1,3, not "${issues}".`);
   const open = !rest.includes("--no-open");
   if (!open) rest.splice(rest.indexOf("--no-open"), 1);
-  return { intensity, picks, open, repo: take("--repo"), since: take("--since"), detail: take("--detail"), rest };
+  return { intensity, picks, open, repo: take("--repo"), since: take("--since"), detail: take("--detail"), reason: take("--reason"), rest };
 }
 
 const loadIndex = () => readFile(INDEX, "utf8").then(JSON.parse, (err) => (err.code === "ENOENT" ? [] : Promise.reject(err)));
@@ -159,9 +164,13 @@ async function save(r, id, web) {
 
 const notesFor = async (repo) => (await loadNotes(DIR)).filter((n) => n.repo === repo);
 // What the review reads beyond the change: where the rest of the repository mentions it, its standards, the issues it
-// closes, and what's already been said on the pull request.
+// closes, what's already been said on the pull request, and the commits behind the lines it edits.
 const withContext = async (changes, octokit) =>
-  Object.assign(changes, repoContext(changes, join(DIR, "repos")), { linked: await linkedIssues(octokit, changes), discussion: await pullDiscussion(octokit, changes) });
+  Object.assign(changes, repoContext(changes, join(DIR, "repos")), {
+    linked: await linkedIssues(octokit, changes),
+    discussion: await pullDiscussion(octokit, changes),
+    history: await lineHistory(changes, { octokit }),
+  });
 
 // The last review of this same change (this pull request, or this folder's local changes) when the code has changed
 // since: its issues, numbered as its page numbered them, so the new review can say which are fixed.
@@ -172,7 +181,7 @@ async function previousReview(changes) {
   const r = await readFile(join(DIR, `${e.id}.json`), "utf8").then(JSON.parse, () => null);
   if (!r?.issues?.length) return null;
   console.error(`Checking which of the ${r.issues.length} issues from the last review are fixed…`);
-  return { id: e.id, createdAt: r.createdAt, headSha: r.headSha, issues: numbered(r).map(({ n, severity, title, file, line, problem, fix }) => ({ n, severity, title, file, line, problem, fix })) };
+  return { id: e.id, createdAt: r.createdAt, headSha: r.headSha, issues: numbered(r).map(({ n, severity, title, file, line, problem, fix, dismissed }) => ({ n, severity, title, file, line, problem, fix, isDismissed: Boolean(dismissed) })) };
 }
 
 async function reviewOne(arg, { intensity, open }) {
@@ -187,7 +196,8 @@ async function reviewOne(arg, { intensity, open }) {
   await withContext(changes, octokit);
   const dependencies = await checkDependencies(changes);
   const previous = await previousReview(changes);
-  const r = { ...(await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${changes.owner}/${changes.repo}`), dependencies, previous })), mine, root: changes.root, fingerprint: changes.fingerprint };
+  const dismissed = await loadDismissed(DIR, `${changes.owner}/${changes.repo}`);
+  const r = { ...(await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${changes.owner}/${changes.repo}`), dependencies, previous, dismissed })), mine, root: changes.root, fingerprint: changes.fingerprint };
   const id = randomUUID();
   const page = await save(r, id, await pages());
   console.log(reviewMarkdown(r, page));
@@ -225,7 +235,7 @@ async function reviewRequested({ intensity }) {
       console.error(`Reviewing ${key}…`);
       const changes = await collectPullRequest(octokit, target);
       await withContext(changes, octokit);
-      const r = await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${owner}/${repo}`), dependencies: await checkDependencies(changes), previous: await previousReview(changes) });
+      const r = await reviewChanges(changes, { intensity, looseEnds: await notesFor(`${owner}/${repo}`), dependencies: await checkDependencies(changes), previous: await previousReview(changes), dismissed: await loadDismissed(DIR, `${owner}/${repo}`) });
       const id = randomUUID();
       const done = r.looseEndsDone.length ? `, finishes loose ends ${r.looseEndsDone.map((n) => `#${n.id}`).join(" ")}` : "";
       console.log(`- ${key} "${r.title}": ${r.verdict.ready.replace("_", " ")}, ${r.issues.length} issues, ${r.questions.length} questions${done} → ${await save(r, id, web)} (review ID ${id})`);
@@ -298,6 +308,32 @@ async function note([sub, ...ids], { repo }) {
   throw new Error("Use note add, note list or note done <ID>.");
 }
 
+// Dismisses issues of a review, so later reviews of its repository leave out points like them.
+async function dismiss([id], { picks, reason = "not_worth" }) {
+  if (!UUID.test(id ?? "")) throw new Error("Give the review ID printed after the review.");
+  if (!picks.length) throw new Error("Say which issues, like: dismiss <review ID> --issues 4");
+  const r = JSON.parse(await readFile(join(DIR, `${id}.json`), "utf8"));
+  const { act } = await pages();
+  for (const n of picks) {
+    const d = await dismissIssue(DIR, { id, r, n, reason, act });
+    console.log(`Dismissed issue ${n} (#${d.id}): ${d.title}, as ${REASONS[reason].toLowerCase()}. Later reviews of ${d.repo} leave out points like it.`);
+  }
+}
+
+// What you've dismissed, per repository, and undoing it.
+async function dismissedCmd([sub, ...ids], { repo }) {
+  if (sub === "list") {
+    const all = await loadDismissed(DIR, repo);
+    return console.log(all.length ? all.map((d) => `#${d.id} ${d.repo} (${d.createdAt.slice(0, 10)}, ${REASONS[d.reason].toLowerCase()}): ${d.title}`).join("\n") : "Nothing dismissed.");
+  }
+  if (sub === "forget") {
+    const load = (rid) => readFile(join(DIR, `${rid}.json`), "utf8").then(JSON.parse, () => null);
+    const gone = await forgetDismissed(DIR, ids.map(Number), { load, act: (await pages()).act });
+    return console.log(gone.map((d) => `Forgot #${d.id}: ${d.title}. Later reviews can raise points like it again.`).join("\n"));
+  }
+  throw new Error("Use dismissed list or dismissed forget <ID>.");
+}
+
 // Talking points and a demo path for what this folder's GitHub repository shipped since `since`, for the chat.
 async function demo({ since = "release", detail = "standard", open }) {
   if (!Object.hasOwn(DETAILS, detail)) throw new Error(`--detail takes quick, standard or deep, not "${detail}".`);
@@ -359,7 +395,7 @@ if (fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   try {
     const opts = parseArgs(process.argv.slice(2));
     const [command, ...rest] = opts.rest;
-    const commands = { requested: () => reviewRequested(opts), act: () => act(rest, opts), issue: () => issue(rest, opts), note: () => note(rest, opts), answers: () => answers(rest), serve: () => serve(rest), demo: () => demo(opts), compare: () => compare(rest), status };
+    const commands = { requested: () => reviewRequested(opts), act: () => act(rest, opts), issue: () => issue(rest, opts), note: () => note(rest, opts), answers: () => answers(rest), serve: () => serve(rest), demo: () => demo(opts), compare: () => compare(rest), dismiss: () => dismiss(rest, opts), dismissed: () => dismissedCmd(rest, opts), status };
     await (Object.hasOwn(commands, command ?? "") ? commands[command] : () => reviewOne(command, opts))();
   } catch (err) {
     console.error(`ReviewLens: ${err.stderr?.toString().trim() || err.message}`);

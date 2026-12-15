@@ -1,7 +1,7 @@
 ---
 name: reviewlens
-description: Personal code review aid. Reviews a GitHub pull request, every open PR where the user is a requested reviewer, or this branch and its uncommitted changes, and writes an HTML page to read before reviewing (verdict, how it works, issues with file:line and fixes, questions for the author, every diff), opened in a new browser tab. The page has buttons to review, merge, change the PR's status, open a follow-up issue or ask the author its questions, each confirmed on the page, and on the user's own change it sends their answers to its questions straight to Claude. On the user's say-so in the chat it approves, requests changes, comments with line comments, or opens a follow-up issue for loose ends, and it keeps the user's personal loose ends per repository ("Tristin said we'd do this later"). It checks new packages against npm, PyPI and OSV, and a review of something reviewed before says which earlier issues are fixed. It also writes a demo of what a repository shipped recently (talking points and a demo path to follow), opened as a page in a new browser tab, and runs this branch beside another one in two Browser pane tabs to compare them. Use when the user asks for ReviewLens or /reviewlens, asks to check PRs waiting for their review with it, asks ReviewLens for a demo of recent changes, asks it to compare this branch with another or stop comparing, or asks it to note, list or finish a loose end.
-argument-hint: "[owner/repo#123 | PR URL | #123 | requested | base branch] [--chill | --moderate | --assertive] | demo | compare [branch] | compare --stop | note … | serve"
+description: Personal code review aid. Reviews a GitHub pull request, every open PR where the user is a requested reviewer, or this branch and its uncommitted changes, and writes an HTML page to read before reviewing (verdict, how it works, issues with file:line and fixes, questions for the author, every diff), opened in a new browser tab. The page has buttons to review, merge, change the PR's status, open a follow-up issue or ask the author its questions, each confirmed on the page, and on the user's own change it sends their answers to its questions straight to Claude. On the user's say-so in the chat it approves, requests changes, comments with line comments, or opens a follow-up issue for loose ends, and it keeps the user's personal loose ends per repository ("Tristin said we'd do this later"). It checks new packages against npm, PyPI and OSV, a review of something reviewed before says which earlier issues are fixed, it reads the history of the lines a change edits, and the user can dismiss issues so later reviews of that repository leave out points like them. It also writes a demo of what a repository shipped recently (talking points and a demo path to follow), opened as a page in a new browser tab, and runs this branch beside another one in two Browser pane tabs to compare them. Use when the user asks for ReviewLens or /reviewlens, asks to check PRs waiting for their review with it, asks ReviewLens for a demo of recent changes, asks it to compare this branch with another or stop comparing, asks it to dismiss an issue or what it has learned, or asks it to note, list or finish a loose end.
+argument-hint: "[owner/repo#123 | PR URL | #123 | requested | base branch] [--chill | --moderate | --assertive] | demo | compare [branch] | compare --stop | dismiss … | dismissed … | note … | serve"
 ---
 
 # ReviewLens
@@ -91,6 +91,16 @@ The demo is written from pull request descriptions, commit messages and release 
 6. If the other branch doesn't start, show the error and stop: don't change its code.
 
 `compare --stop`, also the band's Stop comparing, or when the user says they're done: stop the compare server (`preview_stop`), remove the `compare: <branch>` configuration from `.claude/launch.json`, delete any database copy you made, then run `compare --stop`, which deletes the checkout.
+
+## Dismissing issues
+
+The user's own call on an issue they don't want raised again in that repository. Nothing here goes to GitHub.
+
+- "dismiss issue 4 (because …)": `dismiss <review ID> --issues 4 --reason <reason>`, with `not_real` (it isn't a problem), `not_worth` (not worth fixing here, the default) or `not_here` (this repository doesn't do this), picked from what they said.
+- "what has ReviewLens learned?": `dismissed list [--repo owner/repo]`.
+- "forget 2": `dismissed forget <ID> [<ID>…]`.
+
+Later reviews of that repository leave out points like the dismissed ones; bugs, security risks and data loss are still always reported. Review pages have a Dismiss line under each issue that does the same.
 
 ## Loose ends
 

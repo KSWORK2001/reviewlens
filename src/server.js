@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { text as readBody } from "node:stream/consumers";
 import { checkReview, mergePullRequest, openFollowUpIssue, postReview, setStatus } from "./actions.js";
+import { dismissIssue, forgetDismissed, REASONS } from "./dismissed.js";
 import { addNote } from "./notes.js";
 import { actionPage, esc, EVENT_LABEL, followUpIssue, githubReview, METHOD_LABEL, STATUS_LABEL } from "./render.js";
 
@@ -158,6 +159,18 @@ export function reviewServer({ dir, key, octokit }) {
       if (!shown && form.get("do") === "answers") {
         await saveAnswers(dir, id, r, form.getAll("answer"));
         return send(200, actionPage(r, { title: "Sent to Claude", body: hint("If Claude is waiting for them in the chat, it has them now. If not, tell Claude you answered."), back }));
+      }
+      // Dismissing is yours alone and undoable, so it happens at once, with an Undo on the page that says so.
+      if (!shown && form.get("do") === "dismiss") {
+        const n = Number(form.get("n"));
+        const d = await dismissIssue(dir, { id, r, n, reason: form.get("reason") ?? "", act });
+        const undo = `<form method="post" action="${esc(act)}"><input type="hidden" name="id" value="${id}"><input type="hidden" name="do" value="undismiss"><input type="hidden" name="dismissal" value="${d.id}"><button class="btn" type="submit">Undo</button></form>`;
+        return send(200, actionPage(r, { title: `Dismissed issue ${n}`, body: hint(`“${esc(d.title)}”, as ${esc(REASONS[d.reason].toLowerCase())}. Later reviews of ${esc(d.repo)} leave out points like it; bugs, security risks and data loss are still always reported.`) + undo, back }));
+      }
+      if (!shown && form.get("do") === "undismiss") {
+        const load = (rid) => readFile(join(dir, `${rid}.json`), "utf8").then(JSON.parse, () => null);
+        const [d] = await forgetDismissed(dir, [Number(form.get("dismissal"))], { load, act });
+        return send(200, actionPage(r, { title: `Issue ${d.n} is back`, body: hint("Later reviews can raise points like it again."), back }));
       }
       if (!r.number) throw new Error("That review is of local changes, so there's no pull request to act on.");
       if (!shown) {
