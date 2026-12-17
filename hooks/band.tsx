@@ -128,7 +128,7 @@ export const register: Register = on => {
             <Text key={i.key} color={i.color} dimColor={i.color === undefined} wrap="truncate-end">{i.text}</Text>
           ) : (
             <Button key={i.key} plain dimColor={isDim(i.step)} onPress={press[i.step]}>
-              <Text color={i.color}>{i.text}</Text>
+              <Text color={i.color} wrap="truncate-end">{i.text}</Text>
             </Button>
           ),
         )}
@@ -136,18 +136,22 @@ export const register: Register = on => {
         {b.root !== undefined && (
           <Button key="compare" plain dimColor={!isComparing || e.props.isWorking} label={isComparing ? 'Stop comparing' : 'Compare'} onPress={() => quiet(review($, isComparing ? 'compare --stop' : 'compare'))} />
         )}
-        <Box flexGrow={1} />
-        {ci && !ci.isFix && <Text color={ci.color} dimColor={ci.color === undefined} wrap="truncate-end">{ci.text}</Text>}
-        {ci?.isFix && (
-          <Button key="ci" plain dimColor={e.props.isWorking} onPress={() => quiet($.prompt.submit({ text: FIX_CI }))}>
-            <Text color={ci.color}>{ci.text}</Text>
-          </Button>
-        )}
-        {hasChange && (
-          <Text tabular>
-            <Text color="success">+{n(b.additions)}</Text> <Text color="error">−{n(b.deletions)}</Text>
-          </Text>
-        )}
+        {/* The room between the buttons, holding CI and the line counts at its right end. It's what gives way on a
+            narrow band, its Texts cut short at the end, so the band stays one line: no empty spacer of its own, which
+            cost a second gap, and no Text that can break onto a second line. */}
+        <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="row" alignItems="center" justifyContent="flex-end" gap={3}>
+          {ci && !ci.isFix && <Text color={ci.color} dimColor={ci.color === undefined} wrap="truncate-end">{ci.text}</Text>}
+          {ci?.isFix && (
+            <Button key="ci" plain dimColor={e.props.isWorking} onPress={() => quiet($.prompt.submit({ text: FIX_CI }))}>
+              <Text color={ci.color} wrap="truncate-end">{ci.text}</Text>
+            </Button>
+          )}
+          {hasChange && (
+            <Text tabular wrap="truncate-end">
+              <Text color="success">+{n(b.additions)}</Text> <Text color="error">−{n(b.deletions)}</Text>
+            </Text>
+          )}
+        </Box>
         <Button key="requested" plain dimColor={isDim('prs')} label="PRs to review" onPress={() => quiet(review($, 'requested'))} />
       </Box>
     )

@@ -274,3 +274,39 @@ test('Compare, when nothing is checked out, starts one', async ($, on) => {
   expect(ran).toEqual(['reviewlens:reviewlens compare'])
   await ui.unmount()
 })
+
+// Every Text not inside another, with what it reads and how a line too long for it ends.
+function lines(node: unknown, out: [string, unknown][] = []): [string, unknown][] {
+  if (typeof node !== 'object' || node === null) return out
+  const el = node as { type?: string; props?: Record<string, unknown>; children?: unknown[] }
+  if (el.type === 'Text') {
+    const text = (function read(n: unknown): string {
+      if (typeof n === 'string') return n
+      return ((n as { children?: unknown[] }).children ?? []).map(read).join('')
+    })(el)
+    out.push([text, el.props?.wrap])
+    return out
+  }
+  for (const child of el.children ?? []) lines(child, out)
+  return out
+}
+
+for (const [state, status] of [
+  ['unreviewed, with CI failing', { ...STATUS, additions: 4726, deletions: 1317, review: null, ci: { state: 'failing', failing: 2, total: 5 } }],
+  ['reviewed, with commits not pushed', { ...STATUS, additions: 4726, deletions: 1317, ci: { state: 'unpushed', unpushed: 3 } }],
+] as const) {
+  test(`a narrow band stays one line (${state}): no Text can break onto a second, and the room before PRs to review gives way`, async ($, on) => {
+    world(on, [PREVIEW], status)
+    await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+    for (const surface of ['terminal', 'desktop'] as const) {
+      const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: 40 } })
+      const drawn = lines(await ui.drawn())
+      expect(drawn.map(([text]) => text)).toContain('+4,726 −1,317')
+      expect(drawn.filter(([, wrap]) => wrap !== 'truncate-end')).toEqual([])
+      const boxes = await ui.findAll({ type: 'Box' })
+      expect(boxes.filter(b => b.children.length === 0)).toEqual([])
+      expect(boxes.filter(b => b.props.flexGrow === 1).map(b => [b.props.flexShrink, b.props.minWidth])).toEqual([[1, 0]])
+      await ui.unmount()
+    }
+  })
+}

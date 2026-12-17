@@ -94,7 +94,7 @@ The next step is drawn at full strength: Run it, then Review, or PRs to review w
 
 Claude writes code you didn't type, so look at what it built before anyone else reviews it, the UI most of all. The next change to the code unticks **Ran it** again. ReviewLens can't tell that you looked, only that you opened it. No launch configuration yet? Ask Claude to add one for your app's dev server.
 
-The band refreshes after each of Claude's turns, and `[-]` collapses it.
+The band refreshes after each of Claude's turns, and `[-]` collapses it. In a narrow window it stays one row: the space before **PRs to review** gives way first, and the CI result and line counts there are cut short at their end rather than wrapping.
 
 ### Demo of what shipped
 
